@@ -1,0 +1,9 @@
+fastapi>=0.110
+uvicorn>=0.29
+psycopg[binary]>=3.1
+httpx>=0.27
+pycryptodome>=3.19
+openpyxl>=3.1
+requests>=2.31
+psycopg-pool>=3.2
+gunicorn>=22.0; sys_platform != "win32"   # 운영 서버(Linux)에서만

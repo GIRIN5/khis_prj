@@ -1,0 +1,11 @@
+# 줄바꿈 규칙 (11/24) — 운영 서버(Linux)에 올라가는 파일은 LF 로 고정. 셸 스크립트가 CRLF 면 운영 서버에서 실행이 깨짐
+* text=auto eol=lf
+# Windows 배치 파일만 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+# 바이너리
+*.png binary
+*.jpg binary
+*.xlsx binary
+*.gz binary
+*.zip binary

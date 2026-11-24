@@ -1,0 +1,27 @@
+# 중개포털 API (WAS) — /etc/systemd/system/hdp-api.service
+[Unit]
+Description=HDP portal API (gunicorn + uvicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hdp
+Group=hdp
+WorkingDirectory=/opt/hdp/current
+EnvironmentFile=/etc/hdp/hdp.env
+ExecStart=/opt/hdp/current/.venv/bin/gunicorn -c /opt/hdp/current/deploy/gunicorn.conf.py portal.app:app
+ExecReload=/bin/kill -s HUP $MAINPID
+KillMode=mixed
+TimeoutStopSec=40
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65535
+# 보안 설정
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

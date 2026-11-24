@@ -1,0 +1,11 @@
+# 매일 03:00 (A4 설명서 13쪽: 일 배치 20분 이내) — was-a 에서만: systemctl enable --now hdp-batch.timer
+[Unit]
+Description=HDP nightly search refresh timer
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

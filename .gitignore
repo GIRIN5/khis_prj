@@ -1,0 +1,19 @@
+# 비밀·환경
+.env
+*.env
+!deploy/env/*.example
+# 실행 환경·빌드 결과
+.venv/
+__pycache__/
+*.pyc
+frontend/node_modules/
+frontend/dist/
+dist/
+# 데이터(원천·수집·임베딩 캐시 — 용량 크고 개인정보 가능성) · 백업 · 작업 폴더
+data/
+_backup_*/
+_archive/
+_xfer/
+Claude outputs/
+*.zip
+*.docx
