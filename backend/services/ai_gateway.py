@@ -1,0 +1,369 @@
+"""AI 게이트웨이 - 프로그램의 모든 AI 호출은 이 모듈 하나만 거친다.
+
+구조 (SFR-006 AI 모델 관리와 같은 구조)
+  * 업무 모델 (ai.model)   : '연구설계 생성', '신청 문서 작성', '검색 임베딩' 처럼 업무 단위의 AI.
+                                 버전·상태·적용 영역을 관리하고, 어떤 연결을 어떤 순서로 쓸지(chain)를 가진다.
+  * 연결 (ai.endpoint)        : 실제로 호출하는 외부/내부 모델. NVIDIA NIM, Gemini, (향후) 사내 GPU의 OpenAI 호환 서버.
+
+호출 규칙
+  * 업무 모델의 chain 순서대로 시도하고, 실패(한도 초과·혼잡·오류)하면 기다리지 않고 바로 다음 연결로 넘어간다.
+  * 모든 연결이 실패하면 가짜 결과를 만들지 않고 AIUnavailable 을 올린다 (화면에 'AI 연결 실패'로 표시).
+  * 모든 시도를 ai.call_log 에 남긴다 → 모델별 지연시간·오류율·대체(fallback) 비율 산출.
+  * 임베딩은 대체하지 않는다: 모델마다 벡터 공간이 달라 섞으면 검색이 망가지기 때문 (바꿀 때는 전체 재임베딩).
+"""
+import json
+import math
+import os
+import re
+import time
+
+import httpx
+
+from backend.core import config
+
+NVIDIA_BASE = "https://integrate.api.nvidia.com/v1"
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+
+class AIError(Exception):
+    pass
+
+
+class AIUnavailable(AIError):
+    """업무 모델에 연결된 모든 AI가 실패"""
+    def __init__(self, msg, attempts=None):
+        super().__init__(msg)
+        self.attempts = attempts or []
+
+
+# ------------------------------------------------------------------ 공통
+def _key(ep) -> str:
+    name = ep.get("key_env") or {"nvidia": "NVIDIA_API_KEY", "gemini": "GEMINI_API_KEY"}.get(ep["provider"], "")
+    return (getattr(config, name, None) or os.getenv(name, "") or "").strip() if name else ""
+
+
+def _raise_for(r: httpx.Response):
+    if r.status_code >= 400:
+        detail = r.text[:240].replace("\n", " ")
+        raise AIError(f"HTTP {r.status_code}: {detail}")
+
+
+def clean_text(text: str) -> str:
+    """추론형 모델의 <think> 블록, 전체를 감싼 코드펜스 제거"""
+    t = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
+    m = re.fullmatch(r"```(?:\w+)?\s*(.*?)\s*```", t, flags=re.S)
+    return m.group(1).strip() if m else t
+
+
+def parse_json(text: str):
+    t = clean_text(text)
+    try:
+        return json.loads(t)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", t, flags=re.S)
+        if not m:
+            raise AIError("AI 응답에서 JSON을 찾지 못했습니다")
+        body = m.group(0)
+        try:
+            return json.loads(body)
+        except json.JSONDecodeError as e:
+            # 흔한 깨짐만 고쳐서 한 번 더: 끝 쉼표 · 둥근따옴표 · 주석 줄 (내용은 바꾸지 않음)
+            fixed = re.sub(r",\s*([}\]])", r"\1", body)
+            fixed = fixed.replace("\u201c", '"').replace("\u201d", '"')
+            fixed = re.sub(r"^\s*//.*$", "", fixed, flags=re.M)
+            try:
+                return json.loads(fixed)
+            except json.JSONDecodeError:
+                raise AIError(f"AI 응답 JSON 형식 오류: {e} · 앞부분 {body[max(0, e.pos - 60):e.pos + 20]!r}") from e
+
+
+def cosine(a, b):
+    na = math.sqrt(sum(x * x for x in a)) or 1.0
+    nb = math.sqrt(sum(y * y for y in b)) or 1.0
+    return sum(x * y for x, y in zip(a, b)) / (na * nb)
+
+
+# DB 설계 v0.3 (ai 스키마) — 컬럼 이름은 바뀌었지만 코드·화면은 예전 이름(model_id·endpoint_id·status …)으로 읽도록 별칭
+EP_SQL = """SELECT endpoint_cd endpoint_id, provider_cd provider, model_nm model_name, kind_cd kind, base_url, key_env_nm key_env,
+                   status_cd status, dims, note_txt note, last_check_at, last_check_ok, last_check_ms, last_check_txt last_check_msg, created_at
+            FROM ai.endpoint"""
+MODEL_SQL = """SELECT model_cd model_id, model_nm, purpose_txt purpose, area_txt area, model_type_cd model_type, version_txt version,
+                      status_cd status, chain, params_json params, description_txt description, updated_at FROM ai.model"""
+CALL_SQL = """SELECT c.call_id, c.model_cd model_id, c.endpoint_cd endpoint_id, e.provider_cd provider, e.model_nm model_name,
+                     c.input_chars, c.output_chars, c.tokens_in, c.tokens_out, c.item_cnt, c.latency_ms, c.is_ok ok, c.error_txt error_msg,
+                     c.fallback_rank, c.ref_type_nm ref_type, c.ref_id, c.called_at created_at
+              FROM ai.call_log c LEFT JOIN ai.endpoint e ON e.endpoint_cd = c.endpoint_cd"""
+
+
+def log_call(conn, *, model_id, ep, input_chars, output_chars, latency_ms, ok, error_msg=None, tokens_in=None,
+             tokens_out=None, item_cnt=None, fallback_rank=0, ref_type=None, ref_id=None):
+    return conn.execute(
+        """INSERT INTO ai.call_log (model_cd, endpoint_cd, input_chars, output_chars,
+           tokens_in, tokens_out, item_cnt, latency_ms, is_ok, error_txt, fallback_rank, ref_type_nm, ref_id)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING call_id""",
+        (model_id, ep["endpoint_id"], input_chars, output_chars, tokens_in,
+         tokens_out, item_cnt, latency_ms, ok, (error_msg or "")[:500] or None, fallback_rank, ref_type, ref_id)).fetchone()["call_id"]
+
+
+# ------------------------------------------------------------------ 공급자별 호출 (생성)
+def _chat_openai(ep, key, system, user, p, want_json):
+    """NVIDIA NIM 과 사내 OpenAI 호환 서버(vLLM 등) 공통"""
+    base = (ep.get("base_url") or NVIDIA_BASE).rstrip("/")
+    body = {"model": ep["model_name"], "temperature": p.get("temperature", 0.3),
+            "max_tokens": p.get("max_tokens", 2000),
+            "messages": [{"role": "system", "content": (p.get("system_prefix") + "\n" if p.get("system_prefix") else "") + system},
+                         {"role": "user", "content": user}]}
+    # 모델별 추가 설정 (업무 모델 params_json 의 extra_body) — 예: 추론(생각) 끄기 {"chat_template_kwargs": {"enable_thinking": false}}
+    # 어떤 설정이 먹는지는 tools/probe_speed.py 로 실측해서 관리자 > AI 모델 관리에서 넣음 (11/18)
+    body.update(p.get("extra_body") or {})
+    # 추론(생각) 끄기: 업무 모델 params_json 의 "thinking": false. Nemotron 계열만 이 설정을 받음 (11/18 실측: 연구 설계 17→5초, 문서 섹션 12→1.7초)
+    if p.get("thinking") is False and "nemotron" in (ep.get("model_name") or "").lower():
+        body["chat_template_kwargs"] = {**body.get("chat_template_kwargs", {}), "enable_thinking": False}
+    r = httpx.post(f"{base}/chat/completions", json=body, timeout=p.get("timeout_s") or config.AI_TIMEOUT,
+                   headers={"Authorization": f"Bearer {key}"} if key else {})
+    _raise_for(r)
+    j = r.json()
+    msg = (j.get("choices") or [{}])[0].get("message") or {}
+    u = j.get("usage") or {}
+    return msg.get("content") or "", u.get("prompt_tokens"), u.get("completion_tokens")
+
+
+def _chat_gemini(ep, key, system, user, p, want_json):
+    gen = {"temperature": p.get("temperature", 0.3), "maxOutputTokens": max(4096, p.get("max_tokens", 2000) * 2)}
+    if want_json:
+        gen["responseMimeType"] = "application/json"
+    r = httpx.post(f"{GEMINI_BASE}/models/{ep['model_name']}:generateContent", params={"key": key},
+                   timeout=p.get("timeout_s") or config.AI_TIMEOUT,
+                   json={"systemInstruction": {"parts": [{"text": system}]},
+                         "contents": [{"role": "user", "parts": [{"text": user}]}], "generationConfig": gen})
+    _raise_for(r)
+    j = r.json()
+    cands = j.get("candidates") or []
+    if not cands:
+        raise AIError(f"Gemini 응답 없음 (차단 사유: {j.get('promptFeedback')})")
+    text = "".join(x.get("text", "") for x in (cands[0].get("content") or {}).get("parts", []))
+    u = j.get("usageMetadata") or {}
+    return text, u.get("promptTokenCount"), u.get("candidatesTokenCount")
+
+
+CHAT = {"nvidia": _chat_openai, "openai_compat": _chat_openai, "gemini": _chat_gemini}
+
+
+# ------------------------------------------------------------------ 공급자별 호출 (임베딩)
+def _embed_openai(ep, key, texts, kind):
+    base = (ep.get("base_url") or NVIDIA_BASE).rstrip("/")
+    out = []
+    for i in range(0, len(texts), 16):
+        body = {"model": ep["model_name"], "input": texts[i:i + 16], "encoding_format": "float"}
+        if ep["provider"] == "nvidia":
+            body.update(input_type=kind, truncate="END")      # NVIDIA 검색용 임베딩은 질의/문서 구분 필요
+        r = httpx.post(f"{base}/embeddings", json=body, timeout=config.AI_TIMEOUT,
+                       headers={"Authorization": f"Bearer {key}"} if key else {})
+        _raise_for(r)
+        out += [d["embedding"] for d in sorted(r.json()["data"], key=lambda d: d.get("index", 0))]
+    return out
+
+
+def _gemini2_text(t, kind):
+    """gemini-embedding-2 는 taskType 을 받지 않고 글 앞 머리말로 질의/문서를 구분 (공식 문서, 2026-04)
+    문서는 첫 줄을 제목으로 씀: 'title: 제목 | text: 나머지'"""
+    if kind == "query":
+        return f"task: search result | query: {t}"
+    head, _, rest = t.partition("\n")
+    return f"title: {head.strip() or 'none'} | text: {rest.strip() or head.strip()}"
+
+
+def _embed_gemini(ep, key, texts, kind):
+    out = []
+    v2 = ep["model_name"].startswith("gemini-embedding-2")
+    task = "RETRIEVAL_QUERY" if kind == "query" else "RETRIEVAL_DOCUMENT"
+    for i in range(0, len(texts), 50):
+        if v2:
+            reqs = [{"model": f"models/{ep['model_name']}", "content": {"parts": [{"text": _gemini2_text(t, kind)[:30000]}]}}
+                    for t in texts[i:i + 50]]
+        else:
+            reqs = [{"model": f"models/{ep['model_name']}", "content": {"parts": [{"text": t[:8000]}]}, "taskType": task}
+                    for t in texts[i:i + 50]]
+        if ep.get("dims") and v2:
+            for q in reqs:
+                q["outputDimensionality"] = int(ep["dims"])
+        r = httpx.post(f"{GEMINI_BASE}/models/{ep['model_name']}:batchEmbedContents", params={"key": key},
+                       json={"requests": reqs}, timeout=config.AI_TIMEOUT)
+        if v2 and r.status_code in (400, 404):          # 묶음 호출을 안 받으면 한 건씩
+            for q in reqs:
+                body = {k: v for k, v in q.items() if k != "model"}
+                r1 = httpx.post(f"{GEMINI_BASE}/models/{ep['model_name']}:embedContent", params={"key": key},
+                                json=body, timeout=config.AI_TIMEOUT)
+                _raise_for(r1)
+                out.append(r1.json()["embedding"]["values"])
+            continue
+        _raise_for(r)
+        out += [e["values"] for e in r.json()["embeddings"]]
+    return out
+
+
+EMBED = {"nvidia": _embed_openai, "openai_compat": _embed_openai, "gemini": _embed_gemini}
+
+
+# ------------------------------------------------------------------ 조회
+def get_model(conn, model_id):
+    m = conn.execute(MODEL_SQL + " WHERE model_cd=%s", (model_id,)).fetchone()
+    if not m:
+        raise AIError(f"업무 모델 '{model_id}'이(가) 등록되어 있지 않습니다 (setup 실행 필요)")
+    return m
+
+
+def chain_endpoints(conn, model):
+    rows = {r["endpoint_id"]: r for r in conn.execute(
+        EP_SQL + " WHERE endpoint_cd = ANY(%s)", (list(model["chain"] or []),))}
+    return [rows[e] for e in (model["chain"] or []) if e in rows]
+
+
+def model_status(conn, model_id):
+    """화면 상단 'AI 상태' 표시용: 첫 번째로 쓸 수 있는 연결"""
+    m = get_model(conn, model_id)
+    for ep in chain_endpoints(conn, m):
+        if ep["status"] == "사용" and (_key(ep) or ep["provider"] == "openai_compat"):
+            return {"model_id": model_id, "model_nm": m["model_nm"], "status": m["status"],
+                    "endpoint_id": ep["endpoint_id"], "model_name": ep["model_name"],
+                    "last_check_ok": ep["last_check_ok"], "last_check_at": ep["last_check_at"]}
+    return {"model_id": model_id, "model_nm": m["model_nm"], "status": m["status"], "endpoint_id": None}
+
+
+# ------------------------------------------------------------------ 진입점: 생성
+def generate(conn, model_id, system, user, *, want_json=False, ref_type=None, ref_id=None, params=None):
+    """업무 모델로 생성. 반환: (결과 dict|str, 메타 dict)"""
+    m = get_model(conn, model_id)
+    if m["status"] == "중지":
+        raise AIUnavailable(f"관리자가 '{m['model_nm']}' 사용을 중지했습니다 (관리자 > AI 모델 관리)")
+    p = {**(m["params"] or {}), **(params or {})}
+    attempts = []
+    for rank, ep in enumerate(chain_endpoints(conn, m)):
+        if ep["kind"] != "chat":
+            continue
+        if ep["status"] != "사용":
+            attempts.append({"endpoint_id": ep["endpoint_id"], "error": "연결 중지 상태"})
+            continue
+        key = _key(ep)
+        if not key and ep["provider"] != "openai_compat":
+            attempts.append({"endpoint_id": ep["endpoint_id"], "error": f"API 키 없음 (.env 의 {ep['key_env']})"})
+            continue
+        t0 = time.time()
+        try:
+            text, tin, tout = CHAT[ep["provider"]](ep, key, system, user, p, want_json)
+            text = clean_text(text)
+            if not text:
+                raise AIError("빈 응답")
+            result = parse_json(text) if want_json else text
+            ms = int((time.time() - t0) * 1000)
+            call_id = log_call(conn, model_id=model_id, ep=ep, input_chars=len(system) + len(user), output_chars=len(text),
+                               tokens_in=tin, tokens_out=tout, latency_ms=ms, ok=True, fallback_rank=rank,
+                               ref_type=ref_type, ref_id=ref_id)
+            return result, {"call_id": call_id, "model_id": model_id, "model_nm": m["model_nm"], "version": m["version"],
+                            "endpoint_id": ep["endpoint_id"], "model_name": ep["model_name"],
+                            "latency_ms": ms, "fallback": rank > 0, "attempts": attempts}
+        except Exception as e:  # noqa: BLE001  - 어떤 오류든 다음 연결로
+            msg = str(e) if isinstance(e, AIError) else f"{e.__class__.__name__}: {e}"
+            log_call(conn, model_id=model_id, ep=ep, input_chars=len(system) + len(user), output_chars=0,
+                     latency_ms=int((time.time() - t0) * 1000), ok=False, error_msg=msg, fallback_rank=rank,
+                     ref_type=ref_type, ref_id=ref_id)
+            attempts.append({"endpoint_id": ep["endpoint_id"], "error": msg[:200]})
+    detail = " / ".join(f"{a['endpoint_id']}: {a['error']}" for a in attempts) or "연결된 AI가 없습니다"
+    raise AIUnavailable(f"AI 연결 실패 - {detail}", attempts)
+
+
+# ------------------------------------------------------------------ 진입점: 임베딩
+def embed_endpoint(conn):
+    m = get_model(conn, "embedding")
+    eps = [e for e in chain_endpoints(conn, m) if e["kind"] == "embed"]
+    if not eps:
+        raise AIUnavailable("검색 임베딩 모델에 연결이 지정되지 않았습니다")
+    return eps[0]
+
+
+def embed(conn, texts, kind="passage", ref_type=None):
+    """반환: (벡터 목록, endpoint_id). kind = passage(문서) / query(검색어)"""
+    ep = embed_endpoint(conn)
+    if ep["status"] != "사용":
+        raise AIUnavailable(f"임베딩 연결({ep['endpoint_id']})이 중지 상태입니다")
+    key = _key(ep)
+    if not key and ep["provider"] != "openai_compat":
+        raise AIUnavailable(f"임베딩 API 키 없음 (.env 의 {ep['key_env']})")
+    t0 = time.time()
+    try:
+        vecs = EMBED[ep["provider"]](ep, key, list(texts), kind)
+    except Exception as e:  # noqa: BLE001
+        msg = str(e) if isinstance(e, AIError) else f"{e.__class__.__name__}: {e}"
+        log_call(conn, model_id="embedding", ep=ep, input_chars=sum(len(t) for t in texts), output_chars=0,
+                 item_cnt=len(texts), latency_ms=int((time.time() - t0) * 1000), ok=False, error_msg=msg,
+                 ref_type=ref_type)
+        raise AIUnavailable(f"임베딩 실패 - {msg[:200]}") from e
+    log_call(conn, model_id="embedding", ep=ep, input_chars=sum(len(t) for t in texts), output_chars=0,
+             item_cnt=len(texts), latency_ms=int((time.time() - t0) * 1000), ok=True, ref_type=ref_type)
+    return vecs, ep["endpoint_id"]
+
+
+# ------------------------------------------------------------------ 진입점: 리랭킹 (하이브리드 검색 상위 후보 재정렬, 11/03)
+def rerank(conn, query, passages, ref_type=None):
+    """반환: 각 passage 의 점수 목록(입력 순서). 리랭커 연결이 없거나 실패하면 AIUnavailable"""
+    m = get_model(conn, "rerank")
+    if m["status"] == "중지":
+        raise AIUnavailable("리랭커 사용 중지")
+    eps = [e for e in chain_endpoints(conn, m) if e["kind"] == "rerank" and e["status"] == "사용"]
+    if not eps:
+        raise AIUnavailable("리랭커 연결 없음")
+    ep = eps[0]
+    key = _key(ep)
+    if not key:
+        raise AIUnavailable(f"리랭커 API 키 없음 (.env 의 {ep['key_env']})")
+    t0 = time.time()
+    try:
+        r = httpx.post(ep["base_url"], timeout=config.AI_TIMEOUT, headers={"Authorization": f"Bearer {key}"},
+                       json={"model": ep["model_name"], "query": {"text": query[:2000]},
+                             "passages": [{"text": (p or "")[:2000]} for p in passages], "truncate": "END"})
+        _raise_for(r)
+        scores = [0.0] * len(passages)
+        for x in r.json().get("rankings", []):
+            scores[x["index"]] = float(x.get("logit", x.get("score", 0)))
+    except Exception as e:  # noqa: BLE001
+        msg = str(e) if isinstance(e, AIError) else f"{e.__class__.__name__}: {e}"
+        log_call(conn, model_id="rerank", ep=ep, input_chars=len(query), output_chars=0, item_cnt=len(passages),
+                 latency_ms=int((time.time() - t0) * 1000), ok=False, error_msg=msg, ref_type=ref_type)
+        raise AIUnavailable(f"리랭킹 실패 - {msg[:200]}") from e
+    log_call(conn, model_id="rerank", ep=ep, input_chars=len(query), output_chars=0, item_cnt=len(passages),
+             latency_ms=int((time.time() - t0) * 1000), ok=True, ref_type=ref_type)
+    return scores
+
+
+# ------------------------------------------------------------------ 연결 점검 (관리자)
+def check_endpoint(conn, endpoint_id):
+    ep = conn.execute(EP_SQL + " WHERE endpoint_cd=%s", (endpoint_id,)).fetchone()
+    if not ep:
+        raise AIError("연결 없음")
+    key = _key(ep)
+    t0 = time.time()
+    ok, msg = True, "정상"
+    try:
+        if not key and ep["provider"] != "openai_compat":
+            raise AIError(f"API 키 없음 (.env 의 {ep['key_env']})")
+        if ep["kind"] == "embed":
+            v = EMBED[ep["provider"]](ep, key, ["연결 점검"], "query")[0]
+            msg = f"정상 (벡터 {len(v)}차원)"
+        elif ep["kind"] == "rerank":
+            r = httpx.post(ep["base_url"], timeout=config.AI_TIMEOUT, headers={"Authorization": f"Bearer {key}"},
+                           json={"model": ep["model_name"], "query": {"text": "당뇨 코호트"},
+                                 "passages": [{"text": "diabetes cohort"}, {"text": "weather"}]})
+            _raise_for(r)
+            msg = f"정상 (순위 {len(r.json().get('rankings', []))}건)"
+        else:
+            text, _, _ = CHAT[ep["provider"]](ep, key, "짧게 답하세요.", "'정상'이라고만 답하세요.",
+                                              {"temperature": 0, "max_tokens": 200}, False)
+            msg = f"정상 (응답: {clean_text(text)[:30]})"
+    except Exception as e:  # noqa: BLE001
+        ok, msg = False, (str(e) if isinstance(e, AIError) else f"{e.__class__.__name__}: {e}")[:300]
+    ms = int((time.time() - t0) * 1000)
+    log_call(conn, model_id=None, ep=ep, input_chars=0, output_chars=0, latency_ms=ms, ok=ok,
+             error_msg=None if ok else msg, ref_type="연결점검")
+    conn.execute("""UPDATE ai.endpoint SET last_check_at=now(), last_check_ok=%s, last_check_ms=%s,
+                    last_check_txt=%s WHERE endpoint_cd=%s""", (ok, ms, msg, endpoint_id))
+    return {"endpoint_id": endpoint_id, "ok": ok, "latency_ms": ms, "message": msg}

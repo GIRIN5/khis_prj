@@ -9,7 +9,7 @@ User=hdp
 Group=hdp
 WorkingDirectory=/opt/hdp/current
 EnvironmentFile=/etc/hdp/hdp.env
-ExecStart=/opt/hdp/current/.venv/bin/python -m tools.batch nightly-refresh
+ExecStart=/opt/hdp/current/.venv/bin/python -m batch.nightly nightly-refresh
 # 종료 코드 2(검색 시험 실패로 보류)도 실패로 표시 → 관제 경보
 SuccessExitStatus=0
 TimeoutStartSec=1200

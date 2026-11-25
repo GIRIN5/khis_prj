@@ -1,123 +1,61 @@
-# 보건의료데이터 중개포털 프로토타입 (hdp-proto)
+# 보건의료데이터 중개포털 (hdp-proto)
 
-HealthDCAT-KR 메타데이터로 보건의료데이터를 찾고, 그 데이터로 나온 논문을 확인하고,
-**연구계획서·심의신청서를 근거와 함께 작성**하는 흐름을 로컬에서 돌려보는 시험판입니다.
-병원 환자 데이터는 모두 **합성(가짜) 데이터**입니다.
+메타데이터 기반 보건의료데이터 중개포털의 1차 오픈(2026. 12. 30.) 코드입니다.
+1차 오픈 범위는 **데이터셋 검색 · 상세 · 대화형 AI 검색**이고, 2·3차 기능은 코드만 두고 꺼 두었습니다(화면에는 '준비 중').
 
-판단 기준 우선순위: **최신 회의록 > 의정원 HealthDCAT-KR 자료 > RFP** (2026-11-06 개편)
+기준 자료: 「261123_1차오픈_시스템구성_설명서_A4」 · 「261123_1차오픈_시스템구성도_A3」 · 「261123_HealthDCAT_KR_필수권장_공백분석_채움방안」
 
-```
- [메타데이터]  K-CURE 2023·2025 사업종료보고서 정리분(Lv1) + 국립암센터 카탈로그 레이아웃(Lv2)
-              + 의료기관 Agent 자동 전송(검증 대기로 들어옴)
-       │  작성 → 검증 → 승인 → 적용   (적용된 버전만 연구자에게 보임, 신청서는 신청 시점 버전으로 고정)
-       ▼
- [연구자]  데이터셋·항목 검색 → 상세(HealthDCAT-KR 원문 근거, Lv2 항목·코드표, 승인된 연구 논문)
-           → 코호트 규모(Lv3) → 비교군·대조군 모수 → 담기 → 연구계획서·심의신청서 작성 (AI는 문구 추천)
- [논문]    PubMed 최근 5년 (pmd 스키마) → 검색·인용 / 데이터셋 연결은 'AI 판정 → 관리자 승인' 후 공개
-```
+## 폴더 지도
 
-## 0. DB 설계 v0.2 이관 (2026-11-16)
-메타데이터 영역을 「261116 DB설계」의 **DB 설계 v0.2**로 통째로 옮겼습니다. 화면 흐름(검색 → 상세 → 담기 → 신청, 관리자 버전 흐름)은 그대로입니다.
-
-| 구분 | ERD v2 (11/06) | v0.2 (11/16) |
+| 폴더 | 무엇 | 1차 |
 |---|---|---|
-| 스키마 | `meta` 하나 | `cmm` 공통(기관·코드·이력) · `meta` 메타데이터 · `srch` 검색 · `rsch` 연구정보 — 테이블 36개 |
-| 데이터 단위 | 데이터셋 1행 (K-CURE 69개) | **데이터셋(실체) ↔ 제공(창구)** 분리. 의정원 355 리스트 = 제공 355건, 같은 데이터는 데이터셋 1개 (4-18 · k-62) |
-| 초기 데이터 | K-CURE 보고서 정리분 | 의정원 355 리스트 + 319 판정(충족 상태) + 논문DB(공개 1,701편) **+ K-CURE 보고서 정리분 합침** (보고서 연도별 이전 버전 보존) |
-| 값 | 값 + 누락 이유 | 값 + **충족 상태**(확보·유추 가능·룰 정의·원본 필요·시스템 부여·해당 없음) + **근거 여러 개** + 창구별 값 |
-| 검색 카드 | 데이터셋 단위 | **제공 단위** (창구 배지 · "다른 창구에도 있음" · 창구 필터). 상세 화면에서 창구 전환 |
-| 검색 점수 | 파이썬 코드 | DB 함수 `srch.search_lv1` — 검색 시험과 **같은 규칙** (0건이면 일부 단어로 넓힘은 유지, 기준 협의 중) |
-| 적용·갱신 | 적용 시 색인 갱신 | **검색 시험을 통과해야 반영** — 차단 케이스(정답지)가 실패하면 적용 보류(버전은 '승인'), 관리자가 사유를 남기고 강제 적용 가능 |
-| 야간 배치 | 없음 | 매일 03:00 전체 갱신 + 시험 (`.env` `NIGHTLY_REFRESH_AT`, 빈 값이면 끔). 실패하면 반영 안 하고 '처리할 일'에 보류 |
-| 논문 | `dataset_paper`(PMID) | `rsch.publication`(게시 대상) + `dataset_publication`(판정) + `pub_query`(검색식 여러 개). 원본은 그대로 `pmd` |
+| `backend/` | API 서버 (FastAPI). 시작 파일 `backend/main.py` | ● |
+| `batch/` | 운영 작업: 엑셀 적재 · 야간 갱신 · 논문 수집 | ● |
+| `db/` | DB 변경 이력(`migrations/`) · 검색 함수 원본(`sql/`) | ● |
+| `frontend/` | 화면 (React + Vite). `src/prototype/` 은 2·3차 화면 | ● |
+| `deploy/` | 운영 서버 설정 (Nginx · gunicorn · systemd · 배포 스크립트) | ● |
+| `docs/` | API 명세 · 운영 매뉴얼 · 개발환경 명세 · 보완 목록 · 정리 기록 | |
+| `scripts/dev/` | 개발 PC 실행 파일 (.bat) | |
+| `prototype/` | 2·3차 기능 코드 (꺼 둠): 연구설계 · 신청 · 코호트 · AI 문서 · 관리자 · 병원 Agent | |
+| `data/` | 적재 기준·이력 · 기관 사전 · 논문 원자료 (git 제외) | |
 
-- 업그레이드: `start_all.bat` 이 알아서 물어봄 (또는 `upgrade.bat`). **옛 `meta` 스키마는 지워지고**, 신청서에 고정돼 있던 옛 메타데이터 버전 번호는 더 이상 열리지 않음. PubMed(pmd)·신청 기록·병원 DB는 유지
-- 점검: `.\.venv\Scripts\python -m tools.check_meta_v02` — 건수 · 검색 시험 · 안전 갱신 시연(되돌림)
-- 관리자 > 처리할 일: **검색 갱신 보류** 알림, **검색 시험 · 갱신** 카드(정답 수정 · 시험만 실행 · 전체 갱신)
-- 기준 데이터 파일 `data/meta_seed/v02_base_20261116.sql.gz` 는 담당자 연락처(전화·이메일)를 가린 상태. 보고서 정리분의 휴대전화도 가림
+## 이 기능은 이 파일
 
-## 1. 이번 개편 (2026-11-06)
-| 구분 | 내용 |
-|---|---|
-| 데이터셋 저장 | `meta` 스키마 = ERD v2 (속성 정의 행 방식, 버전·근거 문서·코드체계·Lv2). 기존 `tb_dataset` 화면은 사용 안 함 |
-| 데이터셋 관리·게시 | 관리자 > 데이터셋 관리: 버전 만들기 → 값 수정(저장 시 민감정보 검사) → 검증 요청 → 승인/반려 → 적용 |
-| 표준 항목 | 관리자 > 표준 항목 관리: HealthDCAT-KR 55개 + 관리용 확장 항목 추가 (DB 구조 변경 없음) |
-| 논문 | ScienceON·NTIS·DataON 연계 삭제. PubMed만 사용. 데이터셋 상세의 '이 데이터로 연구된 논문'은 관리자 승인분만 |
-| 삭제 | ScienceON·NTIS·공공데이터포털 수집 데이터와 수집 로직, 공개정보 수집 화면, 연구 동향·주제 추천 (11/04 제외) |
-| AI | Nemotron 3.5 계열로 교체 + 리랭커 추가 (아래 6절) |
-| 화면 | 의정원 포털 시안 디자인(밝은 블루 그라데이션·카드형) 기준으로 전면 교체 |
+| 기능 | 화면 | API | 로직 |
+|---|---|---|---|
+| 데이터셋 검색 | `frontend/src/pages/Search.jsx` | `backend/api/v1.py` `/api/v1/datasets/search` | `backend/services/search.py` → DB 함수 `srch.search_full` (`db/sql/v03_search_full.sql`) |
+| 상세 | `frontend/src/pages/DatasetDetail.jsx` | `backend/api/v1.py` `/api/v1/datasets/{id}` | `backend/services/metadata.py` `version_detail` |
+| 주제 · 통계(시작 화면) | `frontend/src/pages/Home.jsx` | `/api/v1/topics` · `/api/v1/stats/summary` | `backend/api/v1.py` |
+| 자동완성 | `frontend/src/components/Suggest.jsx` | `/api/v1/search/suggest` | `backend/api/v1.py` |
+| 상세 부가 (내려받기 · 코드표 · 논문 더 보기 · 신청 클릭) | `DatasetDetail.jsx` | `backend/api/detail_extra.py` `/api/v2/...` | `metadata.py` · `papers.py` |
+| 대화형 AI 검색 | `frontend/src/components/AiAssistant.jsx` | `backend/api/ask.py` `/api/v2/ask` | `search.py`(의미검색 포함) · `ai_gateway.py` |
+| 논문 수 · 논문 목록 | 카드 · 상세 | v1 응답에 포함 | `backend/services/papers.py` |
+| 기능 켜고 끄기 | `frontend/src/features.js` · `public/config.js` | 모든 요청 | `backend/core/ops.py` (`FEATURE_ROUTES`) · `.env` `FEATURES` |
+| 엑셀 적재 | — | — | `batch/load_excel.py` |
+| 야간 검색 문서 갱신 | — | — | `batch/nightly.py` → `metadata.refresh_search` |
 
-## 2. 준비물
-- Python 3.10 이상, Node.js 18 이상, PostgreSQL (pg_trgm 필수)
+## 개발 PC에서 실행
 
-## 3. 설치·업그레이드
-- **처음 설치**: `setup.bat` → `.env`에 `PGPASSWORD` 입력 → `setup.bat` 다시 실행
-- **기존 설치본 업그레이드 (이번 개편)**: `upgrade.bat` 더블클릭
-  - AI 모델 교체, 옛 출처(ScienceON·NTIS·DataON·공공데이터포털) 데이터 삭제, `meta` 스키마 생성·K-CURE 적재
-  - **PubMed(pmd 스키마)와 활용 신청 기록은 그대로 둡니다**
-- 처음부터 다시: `setup.bat --reset` (pmd 스키마는 지우지 않음)
-- AI 키 (.env): `NVIDIA_API_KEY`(주력) · `GEMINI_API_KEY`(예비). 키가 없으면 AI 기능만 꺼지고 나머지는 동작
-
-## 4. 실행
-**`start_all.bat`** → DB·AI 점검(구조가 옛 버전이면 업그레이드를 물어봄) → 백엔드 → 병원 Agent 3개 → 화면 → 브라우저
-- 끄기: `stop_all.bat`
-- 따로: `run_portal.bat`(8000) · `run_agents.bat` · `run_frontend.bat`(5173)
-
+```powershell
+cd C:\hdp-proto
+scripts\dev\start_all.bat          # 점검 → API(8000) → 화면(5173) → 브라우저
+scripts\dev\stop_all.bat           # 끄기
 ```
-.\.venv\Scripts\python -m setup.upgrade                          # 업그레이드만
-.\.venv\Scripts\python -m tools.probe_models                     # AI 모델 ID·응답 실측 (개편 후 1회 권장)
-.\.venv\Scripts\python -m tools.import_lv2 "C:\...\K-CURE\임상"   # 카탈로그 레이아웃 xlsx → Lv2 적재 (--dry-run, --dataset N)
+따로 켜기: `scripts\dev\run_portal.bat` (API) · `scripts\dev\run_frontend.bat` (화면)
+처음 설치·새 PC: `docs/개발환경_구성_명세서.md` 5장
+
+## 자주 쓰는 운영 명령 (hdp-proto 폴더에서)
+
+```powershell
+.\.venv\Scripts\python -m batch.load_excel 새엑셀.xlsx            # 엑셀 적재 미리 보기 → --apply 반영 → --undo 되돌리기
+.\.venv\Scripts\python -m batch.embed_update                      # 적재 뒤 대화형 AI용 벡터 채우기
+.\.venv\Scripts\python -m batch.org_dict_apply                    # 기관 사전 반영 미리 보기 → --apply
+.\.venv\Scripts\python -m batch.search_check                      # 배포 전 검색 예시 확인 (서버가 켜져 있어야 함)
+.\.venv\Scripts\python -m batch.nightly nightly-refresh           # 검색 문서 전체 갱신 + 검색 시험
+.\.venv\Scripts\python -m batch.db_migrate status                 # DB 변경 이력 확인 (up: 적용)
 ```
+논문 수집 순서는 `batch/papers/README.md`, 운영 서버 절차는 `docs/운영_매뉴얼.md`.
 
-## 5. 화면 구성
-| 영역 | 메뉴 | 하는 일 |
-|---|---|---|
-| 연구자 | 홈 | 통합 검색(대화형 AI·데이터셋·항목·코호트·논문), 현황, 이용 순서, 최근 데이터셋, 내 신청 |
-| | 데이터 찾기 | 검색 결과(필터: 구분·활용 방식·주제·기관·기간, 정렬), 데이터셋 상세 |
-| | 코호트 탐색 | 병원 Agent 집계(Lv3, 10명 미만 억제) |
-| | 비교군·대조군 | 군 정의(직접 정의가 기본, AI 초안은 참고) → 각 군 모수 → 연구계획서 반영 |
-| | 활용 신청·문서 작성 | 신청 정보 → 근거 데이터 → 연구계획서 → 심의신청서 → 제출 |
-| 관리자 | 처리할 일 | 검증·적용 대기 버전, 민감정보 알림, 논문 승인 대기, 심사 중 신청 |
-| | 데이터셋 관리 | 데이터셋 등록, 버전 편집·흐름 처리, 검색 색인 |
-| | 표준 항목 관리 | 속성 정의·검색 가중치·사용 여부, 변경 이력 |
-| | 논문 연결 검수 | 검색어·검수 기준 → 후보 찾기 → AI 판정(확인/제외/보류+근거) → 승인 |
-| | 신청·심의 / AI 모델 / 서식 / 운영 현황 | 기존 기능 유지 |
+## 예전 코드
 
-### 데이터셋 상세에서 보이는 것
-- HealthDCAT-KR 항목 (체크하면 원문·근거 문서·위치까지)
-- Lv2 테이블·항목, 코드표 연결(내부 K-CURE 공통코드 / 외부 KCD·SNOMED CT·LOINC·EDI·ATC)
-- 이 데이터로 연구된 논문 (확인 + 승인)
-- 버전 이력, 신청 안내 (포털 신청 / 제공기관 링크 연결 두 구조)
-
-### 검색
-- 가중치(「검색 데이터양식 정의서」 11/03): 데이터명·기관명 5, 키워드 4, 소개·Lv2 항목 2, 그 밖 1
-- 키워드 AND(없으면 OR) + 임베딩 의미검색 + 리랭킹. 임베딩·리랭커가 실패하면 키워드 검색만으로 결과를 냄
-- 한글로 논문을 검색하면 AI가 영어 검색어로 바꿈 (키가 없으면 입력 그대로 검색)
-
-## 6. AI 구성
-| 업무 모델 | 연결 순서 |
-|---|---|
-| 연구설계·신청 문서 작성·논문 연결 검수·조건 해석 | `nemotron-3.5-super-vl-120b` → `nemotron-3.5-lightning-30b` → `gemini-3.8-flash` → `gpt-oss-20b` |
-| 대화형 AI 검색·검색어 변환 (가벼운 작업) | `nemotron-3.5-lightning-30b` → `nemotron-3.5-super-120b` → `gemini-3.8-flash` |
-| 검색 임베딩 | `nemotron-3.5-embed-1b` (바꾸면 '검색 색인' 다시) |
-| 검색 리랭커 | `nemotron-3.5-rerank-8b` |
-- 모델 ID는 build.nvidia.com 목록 기준이며 실제 호출 확인 전입니다. `tools.probe_models`의 '포털에 설정된 연결 점검'에 '목록에 없음'이 나오면 관리자 > AI 모델 관리 > 연결에서 모델명을 고치세요.
-- 사실이 정해진 표(데이터 목록·군 정의·기관별 규모)는 AI가 쓰지 않고 데이터에서 만듭니다. AI 문구는 섹션별 '작성 근거'와 함께 표시(끄기 가능).
-- 무료 티어는 입력이 학습에 쓰일 수 있으므로 합성데이터에서만 씁니다.
-
-## 7. 폴더 구조 (주요)
-```
-setup/   meta_schema.sql(ERD v2) · setup_meta.py(K-CURE 적재) · setup_ai.py(AI·옛 출처 정리) · upgrade.py
-ai/      meta_store.py(버전·검색·Agent 동기화) · papers.py(PubMed 검색·연결 검수) · docs.py(문서 작성) · gateway.py
-portal/  app.py · meta_routes.py(/api/v2 데이터셋, /api/admin/meta) · paper_routes.py(논문·대화형 검색) · research_routes.py
-tools/   import_lv2.py · meta_queries.sql(DB 확인용) · probe_models.py · pubmed_bulk.py · preflight.py
-frontend/src/  App.jsx · pages/(Home, Search, DatasetDetail, Cohort, Design, Apply) · pages/admin/ · components/
-data/meta_seed/meta_seed.json   K-CURE 2023·2025 정리분 + 국립암센터 간암 Lv2
-```
-
-## 8. 문제 해결
-- `DB 구조가 최신이 아닙니다` → `upgrade.bat`
-- 'AI 키 없음' → `.env`에 `NVIDIA_API_KEY` 입력 후 백엔드 재시작
-- 'AI 연결 실패' → 관리자 > AI 모델 관리 > 연결 '점검' (404=모델 ID 없음, 401/403=키, 429=한도)
-- 논문이 0건 → PubMed 적재 확인 (`tools.pubmed_bulk`), 적재 후 `upgrade.bat`로 검색 색인 생성
-- 8000 포트 사용 중 → `run_portal.bat`의 `--port`, `.env`의 `PORTAL_URL`, `frontend/vite.config.js` proxy 함께 변경
+11/25 정리 전 상태는 git 태그 `before-cleanup` 에 있습니다. 무엇이 어디로 갔고 무엇을 지웠는지는 `docs/정리기록_261125.md`.

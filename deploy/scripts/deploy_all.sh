@@ -12,4 +12,4 @@ for h in "${WEB[@]}"; do
   echo "== WEB $h"; scp "dist/hdp-web-$VER.tar.gz" "$D/deploy_web.sh" "$h:/tmp/"
   ssh "$h" "sudo FEATURES=$FEAT bash /tmp/deploy_web.sh /tmp/hdp-web-$VER.tar.gz"
 done
-echo "전체 배포 완료 — 배포 후 확인: python -m tools.search_acceptance --base https://<도메인>"
+echo "전체 배포 완료 — 배포 후 확인: python -m batch.search_check --base https://<도메인>"

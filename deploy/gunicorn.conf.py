@@ -10,6 +10,6 @@ graceful_timeout = 30       # 순차 배포 때 처리 중인 요청을 끝내�
 keepalive = 5
 max_requests = 2000         # 메모리 누적 방지를 위해 일정 요청마다 워커 교체
 max_requests_jitter = 200
-accesslog = None            # 요청 기록은 앱(portal/ops.py)이 JSON 한 줄로 남김 → journald
+accesslog = None            # 요청 기록은 앱(backend/core/ops.py)이 JSON 한 줄로 남김 → journald
 errorlog = "-"
 forwarded_allow_ips = "*"   # Nginx(WEB) 뒤에서 X-Forwarded-For 신뢰 — WAS 보안 그룹이 WEB 서버만 허용하므로 안전

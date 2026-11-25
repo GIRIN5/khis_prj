@@ -8,7 +8,7 @@ VER="${VER:-$(date +%Y%m%d-%H%M)-$(git rev-parse --short HEAD 2>/dev/null || ech
 OUT=dist; mkdir -p "$OUT"
 
 echo "[1/4] 파이썬 문법 검사"
-python3 -m compileall -q ai agent common portal setup tools
+python3 -m compileall -q backend batch prototype scripts
 
 echo "[2/4] 화면 빌드"
 ( cd frontend && npm ci --no-audit --no-fund && npm run build )
@@ -16,7 +16,7 @@ rm -f frontend/dist/config.js     # 운영 config.js 는 배포 때 서버 값�
 
 echo "[3/4] WAS 묶음"
 tar czf "$OUT/hdp-was-$VER.tar.gz" --exclude='__pycache__' --exclude='*.pyc' \
-    ai agent common portal setup tools deploy requirements.txt README.md
+    backend batch prototype scripts db deploy requirements.txt requirements.lock.txt README.md
 echo "[4/4] WEB 묶음"
 tar czf "$OUT/hdp-web-$VER.tar.gz" -C frontend/dist .
 echo "$VER" > "$OUT/LATEST"

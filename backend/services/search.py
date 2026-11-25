@@ -1,0 +1,211 @@
+"""검색 — 1차 오픈 검색 규칙(DB 함수 srch.search_full) 호출 · 결과 카드 · 필터 건수 · 의미검색(대화형 AI 전용)
+
+규칙 원본: db/sql/v03_search_full.sql (모든 단어 포함 → 0건이면 하나라도 → 끝말 떼고 하나라도, 기관 줄임말은 처음부터)
+의미검색(임베딩)은 대화형 AI(/api/v2/ask)에서만 씀 — 일반 검색은 키워드 규칙만 (11/24)
+"""
+import re
+
+from backend.services.metadata import ACCESS_CD, ACCESS_KO, TOPICS  # noqa: F401
+
+
+def embed_doc_text(r):
+    """검색 문서 1건 → 임베딩할 글. 첫 줄 = 데이터명 (gemini-embedding-2 는 첫 줄을 title 로 씀).
+    tools/embed_compare.py 와 같은 글이어야 비교 때 받아 둔 벡터를 그대로 쓸 수 있음 (11/23)"""
+    kw = r["keywords"] if isinstance(r["keywords"], list) else [x.strip() for x in str(r["keywords"] or "").split(",") if x.strip()]
+    parts = [r["title"] or "",
+             f"기관: {r['org_nm'] or ''}",
+             f"주제: {', '.join(r['themes'] or [])}",
+             f"키워드: {', '.join(kw)}",
+             f"기간: {r['period_txt'] or ''}",
+             (r["description_txt"] or "")[:1500]]
+    return "\n".join(x for x in parts if x.strip())
+
+
+def embed_search_index(conn, only_missing=True, wait_on_limit=True):
+    """검색 문서 임베딩 (관리자 '검색 색인 갱신' 버튼). 버전이 그대로인 문서는 갱신해도 임베딩 유지. 실패 시 AIError
+    무료 등급 분당 한도(429)에 걸리면 기다렸다 이어서 (받은 것은 바로 저장)"""
+    import time
+    from backend.services.ai_gateway import AIUnavailable, embed
+    rows = conn.execute(f"""SELECT offering_id, title, org_nm, themes, keywords, period_txt, description_txt
+                            FROM srch.search_doc {"WHERE embedding IS NULL" if only_missing else ""} ORDER BY offering_id""").fetchall()
+    i, tries = 0, 0
+    while i < len(rows):
+        b = rows[i:i + 20]
+        try:
+            vecs, model_id = embed(conn, [embed_doc_text(r) for r in b], kind="passage", ref_type="meta_search")
+        except AIUnavailable as e:
+            if wait_on_limit and "429" in str(e) and tries < 30:
+                tries += 1
+                time.sleep(62)
+                continue
+            raise
+        for r, v in zip(b, vecs):
+            conn.execute("UPDATE srch.search_doc SET embedding=%s, embed_model_nm=%s WHERE offering_id=%s", (v, model_id, r["offering_id"]))
+        i += len(b)
+    return len(rows)
+
+
+_QVEC = {}    # 검색어 벡터 재사용 (같은 검색어를 다시 찾으면 임베딩 호출 안 함 — 무료 한도 절약)
+
+
+def _embed_params(conn):
+    """의미검색 기준값 — AI 모델 관리 > 검색 임베딩의 호출 설정(params_json)에서 (모델마다 유사도 눈금이 달라서)"""
+    p = (conn.execute("SELECT params_json p FROM ai.model WHERE model_cd = 'embedding'").fetchone() or {}).get("p") or {}
+    return (float(p.get("min_sim", 0.35)), float(p.get("sim_floor", 0.2)), float(p.get("sim_weight", 6)),
+            int(p.get("max_extra", 10)))
+
+
+# ------------------------------------------------------------------ 검색 (카드 = 제공 단위)
+CARD_SQL = """
+  SELECT s.offering_id, s.offering_cd, s.dataset_id, d.dataset_cd, s.offering_cd dataset_code, s.category_cd category,
+         d.dataset_type_cd dataset_type, d.dataset_kind_cd dataset_kind, o.access_type_cd, o.access_url, d.lifecycle_cd lifecycle,
+         s.title, s.org_nm publisher, s.org_nm org_name, array_to_string(s.keywords, ', ') keywords, s.description_txt description,
+         s.period_start_yr temporal_start, s.period_end_yr temporal_end, s.period_txt, s.persons_num persons, s.records_num records,
+         s.themes, s.channel_cd channel, s.provider_type_cd provider_type, s.same_data_cnt, s.patient_txt,
+         v.version_no version_seq, v.dataset_version_id, v.valid_from_at valid_from, coalesce(v.updated_at, v.created_at) updated_at,
+         s.view_cnt, s.apply_cnt, coalesce(s.table_cnt, (SELECT count(*) FROM meta.data_table t WHERE t.dataset_version_id=v.dataset_version_id)) table_cnt,
+         s.paper_cnt, c.title catalog_title, s.updated_norm, s.updated_raw
+  FROM srch.search_doc s JOIN meta.offering o USING (offering_id) JOIN meta.dataset d ON d.dataset_id = s.dataset_id
+  JOIN meta.dataset_version v ON v.dataset_version_id = s.dataset_version_id
+  LEFT JOIN meta.catalog c ON c.catalog_id = o.catalog_id
+  WHERE d.lifecycle_cd = '운영'"""
+
+
+def terms_of(q):
+    return [t for t in re.split(r"\s+", (q or "").lower().strip()) if t]
+
+
+# 0건일 때 넓혀 찾기는 DB 함수 srch.search_full (설명서 4쪽 ⑥ 순서: 하나라도 → 끝말 떼고 하나라도, 11/24). 아래 strip_suffix 는 DB 함수 srch.strip_suffix 와 같은 규칙(참고용)
+# 의정원 기준의 마지막 단계 '기관 줄임말'은 평소 검색에서 이미 표준명·별칭(cmm.org_name)으로 찾으므로 넓히기 단계로 두지 않음
+# (의정원 기준 대비 차이 기록 D-03)
+SUFFIX = re.compile(r"(에서|으로|에게|이며|이고|은|는|이|가|을|를|의|에|로|와|과|도|만)$")
+SUFFIX_WORDS = ("데이터", "자료", "db", "정보", "현황")
+
+
+def strip_suffix(q):
+    out = []
+    for t in terms_of(q):
+        x = SUFFIX.sub("", t) if len(t) > 2 else t
+        for w in SUFFIX_WORDS:
+            if x.endswith(w) and len(x) > len(w) + 1:
+                x = x[: -len(w)]
+        out.append(x or t)
+    return " ".join(out)
+
+
+def search(conn, q="", category=None, topic=None, org=None, year_from=None, year_to=None, access=None, sort="relevance",
+           limit=200, use_ai=False, channel=None, sem_q=None):
+    """반환: {items, facets, mode, relax, total}. 키워드 검색·0건 넓혀 찾기는 DB 함수 srch.search_full (검색 시험과 같은 함수)
+    의미검색(임베딩)은 대화형 AI 검색에서만 씀 — use_ai=True 는 /ask 만 넘김, sem_q = 임베딩할 원래 질문 (11/24 결정)
+    같은 조건이면 언제나 같은 결과(재현성): 결과에 들어갈지는 키워드 규칙 + 고정된 임베딩 모델로만 정하고,
+    그날 살아 있는 AI 연결에 따라 달라질 수 있는 리랭킹은 쓰지 않음 (11/18, 의정원 기준 대비 차이 기록 D-04)"""
+    rows = conn.execute(CARD_SQL + " ORDER BY s.offering_id").fetchall()
+    for r in rows:
+        r["access_type"] = ACCESS_KO.get(r.pop("access_type_cd"), "링크연결")
+    by_cd = {r["offering_cd"]: r for r in rows}
+    all_rows = rows      # 필터 목록은 전체 카탈로그 기준으로 고정 (검색·선택에 따라 항목이 사라지지 않게, 11/16 — 차이 기록 D-05)
+    mode, relax = "전체 목록", None
+    if terms_of(q):
+        hits = conn.execute("SELECT offering_cd, score, matched, relax_cd, used_q FROM srch.search_full(%s)", (q,)).fetchall()
+        step, used = (hits[0]["relax_cd"], hits[0]["used_q"]) if hits else (None, None)
+        mode = {"끝말제거": f"키워드 (조사·접미어를 떼고 '{used}'의 일부 단어로 넓힘)", "일부일치": "키워드 (일부 단어 포함으로 넓힘)"}.get(step, "키워드 (모든 단어 포함)")
+        if step == "끝말제거":
+            relax = {"step": step, "used_q": used,
+                     "notice": f"'{q.strip()}'와(과) 일치하는 데이터가 없어, 조사·끝말을 뗀 '{used}'(으)로 찾은 결과를 보여 드립니다."}
+        elif step == "일부일치":
+            relax = {"step": step, "used_q": used,
+                     "notice": f"'{q.strip()}'의 단어가 모두 들어간 데이터가 없어, 일부 단어만 일치하는 결과를 보여 드립니다."}
+        found = []
+        for h in hits:
+            r = by_cd.get(h["offering_cd"])
+            if r:
+                r["score"], r["matched"] = float(h["score"] or 0), h["matched"]
+                found.append(r)
+        doc_model = conn.execute("SELECT embed_model_nm m FROM srch.search_doc WHERE embedding IS NOT NULL LIMIT 1").fetchone()
+        if use_ai and doc_model:
+            try:
+                from backend.services.ai_gateway import cosine, embed, embed_endpoint
+                min_sim, floor, weight, max_extra = _embed_params(conn)
+                sq = (sem_q or q).strip()
+                ck = (embed_endpoint(conn)["endpoint_id"], sq)
+                if ck in _QVEC:
+                    qv, model_id = _QVEC[ck]
+                else:
+                    qv, model_id = embed(conn, [sq], kind="query", ref_type="meta_search")
+                    if len(_QVEC) > 2000:
+                        _QVEC.clear()
+                    _QVEC[ck] = (qv, model_id)
+                if model_id != doc_model["m"]:     # 주 모델이 아닌 예비 모델로 넘어갔으면 의미검색을 하지 않음 (결과가 날마다 달라지지 않게)
+                    raise RuntimeError(f"임베딩 모델이 검색 문서와 다름 ({model_id})")
+                emb = {r["offering_id"]: r["embedding"] for r in conn.execute(
+                    "SELECT offering_id, embedding FROM srch.search_doc WHERE embed_model_nm=%s", (model_id,))}
+                extra = []
+                for r in rows:
+                    sim = cosine(qv[0], emb[r["offering_id"]]) if r["offering_id"] in emb else 0
+                    r["sim"] = round(sim, 3)
+                    if sim >= min_sim and r not in found:       # 키워드에 안 걸린 것 중 충분히 가까운 것만 더함
+                        extra.append(r)
+                for r in sorted(extra, key=lambda x: -x["sim"])[:max_extra]:   # 더하는 건 가까운 순 최대 N건
+                    r["score"] = 0
+                    found.append(r)
+                for r in found:
+                    r["score"] = round(r.get("score", 0) + weight * max(r.get("sim", 0) - floor, 0), 2)
+                mode += f" + 의미검색({model_id})"
+            except Exception as e:  # noqa: BLE001 - 임베딩 실패 시 키워드 결과 그대로
+                mode += f" (의미검색 생략: {str(e)[:60]})"
+        rows = found
+    for r in rows:
+        r.setdefault("score", 0)
+
+    def keep(r, skip=None):
+        if skip != "category" and category and r["category"] not in category:
+            return False
+        if skip != "topic" and topic and not set(topic) & set(r["themes"] or []):
+            return False
+        if skip != "org" and org and (r["org_name"] or "") not in org:
+            return False
+        if skip != "access" and access and r["access_type"] not in access:
+            return False
+        if skip != "channel" and channel and r["channel"] not in channel:
+            return False
+        if skip != "year" and (year_from or year_to):
+            s, e = r["temporal_start"], r["temporal_end"]
+            if not s:
+                return False
+            if year_from and e and e < int(year_from):
+                return False
+            if year_to and s > int(year_to):
+                return False
+        return True
+    def facet(key, vals_of, limit=None, chosen=None):
+        """전체 카탈로그의 값 목록(전체 건수 많은 순, 고정) + 지금 조건의 건수 (0이어도 남김)"""
+        order = [v for v, _ in _count([v for r in all_rows for v in vals_of(r) if v])]
+        if limit:
+            order = order[:limit] + [v for v in (chosen or []) if v in order[limit:]]
+        now = dict(_count([v for r in rows if keep(r, key) for v in vals_of(r) if v]))
+        return [(v, now.get(v, 0)) for v in order]
+    facets = {
+        "category": facet("category", lambda r: [r["category"]]),
+        "topic": facet("topic", lambda r: r["themes"] or []),
+        "org": facet("org", lambda r: [r["org_name"]], 12, org),
+        "access": facet("access", lambda r: [r["access_type"]]),
+        "channel": facet("channel", lambda r: [r["channel"]]),
+    }
+    items = [r for r in rows if keep(r)]
+    # 최신 = 원천의 '최종 업데이트 일자'(정규화값), 동점은 최신 → 가나다 → ID (의정원 S-04 · R-05와 같음, 11/18)
+    def newest(r):
+        return "".join(ch for ch in (r.get("updated_norm") or "") if ch.isdigit()).ljust(8, "0")
+    items.sort(key=lambda r: (r["title"] or "", r["offering_cd"]))
+    items.sort(key=newest, reverse=True)
+    items.sort(key={"recent": lambda r: 0, "name": lambda r: r["title"] or "",
+                    "views": lambda r: -(r["view_cnt"] or 0), "papers": lambda r: -(r["paper_cnt"] or 0)}.get(sort, lambda r: -r["score"]))
+    if sort == "name":
+        items.sort(key=lambda r: (r["title"] or "", r["offering_cd"]))
+    return {"items": items[:limit], "total": len(items), "facets": facets, "mode": mode, "relax": relax}
+
+
+def _count(xs):
+    c = {}
+    for x in xs:
+        c[x] = c.get(x, 0) + 1
+    return sorted(c.items(), key=lambda kv: -kv[1])
