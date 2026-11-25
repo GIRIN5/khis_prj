@@ -41,8 +41,6 @@ function DatasetResults({ q, query }) {
   const [items, setItems] = useState([]);
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
-  const [start, setStart] = useState(null);
-  const hasCond = !!q.trim() || ["category", "topic", "org", "apply_type", "channel"].some((k) => f[k].length) || !!f.yf || !!f.yt;
   const params = useMemo(() => {
     const p = new URLSearchParams({ q, sort, size: 20 });
     ["category", "topic", "org", "apply_type", "channel"].forEach((k) => f[k].length && p.set(k, f[k].join(",")));
@@ -52,9 +50,8 @@ function DatasetResults({ q, query }) {
   }, [q, sort, f]);
   useEffect(() => {
     setR(null); setItems([]); setPage(1);
-    if (!hasCond) { if (!start) api("/api/v1/topics", { quiet: true }).then(setStart).catch(() => {}); return; }
     api(`/api/v1/datasets/search?${params}&page=1`).then((x) => { setR(x); setItems(x.items.map(fromV1)); }).catch(() => setR({ total: 0, items: [], facets: {} }));
-  }, [params, hasCond]);
+  }, [params]);
   const more = () => {
     setBusy(true);
     api(`/api/v1/datasets/search?${params}&page=${page + 1}`).then((x) => { setItems([...items, ...x.items.map(fromV1)]); setPage(page + 1); }).finally(() => setBusy(false));
@@ -66,17 +63,10 @@ function DatasetResults({ q, query }) {
         <label key={v} className="fopt" style={n === 0 && !f[k].includes(v) ? { opacity: 0.45 } : undefined}><input type="checkbox" checked={f[k].includes(v)} onChange={() => tog(k, v)} />{label(v)}<span className="n">{n}</span></label>
       ))}
     </div>) : null);
-  if (!hasCond) return (
-    <Empty title="검색어를 입력하거나 주제를 골라 보세요">
-      데이터명·기관·키워드로 찾거나, 아래 주제 바로가기로 둘러볼 수 있습니다.
-      {start?.groups?.map((g) => (
-        <div key={g.key} className="start-topics">{g.items.map((t) => (
-          <a key={t.value} onClick={() => setF((x) => ({ ...x, [g.key]: [t.value] }))}>{t.value}<b>{t.count}</b></a>))}</div>))}
-    </Empty>);
   return (
     <>
       <div className="res-head">
-        <h2>{q ? <><em>"{q}"</em> 데이터셋</> : "데이터셋"}</h2>
+        <h2>{q ? <><em>"{q}"</em> 데이터셋</> : "전체 데이터셋"}</h2>
         <span className="cnt">총 <b>{r ? r.total : "…"}</b>건</span>
         <span className="spacer" />
         <select value={sort} onChange={(e) => setSort(e.target.value)}>{SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>

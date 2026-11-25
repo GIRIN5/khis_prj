@@ -969,3 +969,7 @@ body { background: var(--bg); font-size: 14.5px; }
 .soon-tag { font-style: normal; font-size: 10.5px; margin-left: 5px; padding: 1px 5px; border-radius: 4px; background: #eef1f5; color: #8a96a3; vertical-align: 1px; }
 .stabs button.soon { opacity: .55; }
 .btn.soon, button.soon { opacity: .55; }
+
+/* 홈 현황 카드 누르기 (11/24) */
+.kpi-link { cursor: pointer; text-decoration: none; color: inherit; transition: box-shadow .15s, transform .15s; }
+.kpi-link:not(.soon):hover { box-shadow: 0 6px 18px rgba(30, 80, 160, .12); transform: translateY(-1px); }

@@ -55,11 +55,9 @@ def search(q: str = "", category: str = "", topic: str = "", org: str = "", chan
            year_from: int | None = None, year_to: int | None = None, sort: str = "relevance",
            page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100), conn=Depends(read_db)):
     q = " ".join(q.split())
-    filters = any([category, topic, org, channel, apply_type, year_from, year_to])
     if len(q) > MAX_Q:
         raise HTTPException(422, f"검색어는 {MAX_Q}자 이내로 입력해 주세요")
-    if not q and not filters:
-        raise HTTPException(422, "검색어를 입력하거나 조건을 하나 이상 골라 주세요")
+    # 검색어·조건이 모두 없으면 전체 목록 (11/24 담당자 결정 — 설명서 4쪽 '빈 검색어 오류 안내'와 다름, 자료 수정 요청 대상)
     if sort not in SORTS:
         raise HTTPException(422, "정렬은 relevance · recent · name · views · papers 중 하나입니다")
     if q:

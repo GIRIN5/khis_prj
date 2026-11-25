@@ -61,8 +61,7 @@ export default function Home() {
     api("/api/v1/stats/summary", { quiet: true }).then(setS).catch(() => {});
     api("/api/v1/topics", { quiet: true }).then((t) => {
       setTp(t);
-      const cats = (t.groups.find((g) => g.key === "category")?.items || []).map((i) => i.value).join(",");
-      return api(`/api/v1/datasets/search?category=${encodeURIComponent(cats)}&sort=papers&size=8`, { quiet: true }).then((r) => {
+      return api(`/api/v1/datasets/search?sort=papers&size=8`, { quiet: true }).then((r) => {
         setTop(r.items.map(fromV1).filter((d) => d.paper_cnt > 0).slice(0, 4));
         setOrgs(r.facets.organization.map((o) => o.value));
       });
@@ -102,11 +101,18 @@ export default function Home() {
         </div>
       </section>
       <div className="content">
+        {/* 현황 카드도 누르면 해당 목록으로 (11/24) — 꺼진 기능으로 가는 카드는 '준비 중' */}
         <div className="kpis k4">
-          <div className="kpi"><span className="kic"><Icon n="db" /></span><div><div className="k">등록 데이터셋</div><div className="v">{fmtN(s?.datasets)}<small>건</small></div><div className="s">제공 창구 기준 · 실제 데이터 {fmtN(s?.datasets_unique)}개</div></div></div>
-          <div className="kpi"><span className="kic"><Icon n="hub" /></span><div><div className="k">참여 기관</div><div className="v">{fmtN(s?.organizations)}<small>곳</small></div><div className="s">의료기관·공공기관</div></div></div>
-          <div className="kpi"><span className="kic"><Icon n="book" /></span><div><div className="k">데이터 활용 논문</div><div className="v">{fmtN(s?.papers_reviewed)}<small>편</small></div><div className="s">검수 완료 기준 · 자동 분류 포함 {fmtN(s?.papers)}편</div></div></div>
-          <div className="kpi"><span className="kic"><Icon n="users" /></span><div><div className="k">연구자</div><div className="v">{fmtN(s?.researchers)}<small>명</small></div><div className="s">활용 논문의 저자</div></div></div>
+          {[
+            ["db", "등록 데이터셋", fmtN(s?.datasets), "건", `제공 창구 기준 · 실제 데이터 ${fmtN(s?.datasets_unique)}개`, "/search?tab=dataset", "search"],
+            ["hub", "참여 기관", fmtN(s?.organizations), "곳", "의료기관·공공기관", on("datamap") ? "/datamap" : "/search?tab=dataset", "search"],
+            ["book", "데이터 활용 논문", fmtN(s?.papers_reviewed), "편", `검수 완료 기준 · 자동 분류 포함 ${fmtN(s?.papers)}편`, "/search?tab=dataset&sort=papers", "search"],
+            ["users", "연구자", fmtN(s?.researchers), "명", "활용 논문의 저자", "/search?tab=research", "research"],
+          ].map(([ic, k, v, u, sub, link, f]) => (
+            <a key={k} className={`kpi kpi-link ${on(f) ? "" : "soon"}`} title={on(f) ? undefined : SOON} onClick={() => on(f) && go(link)}>
+              <span className="kic"><Icon n={ic} /></span>
+              <div><div className="k">{k}{!on(f) && <em className="soon-tag">준비 중</em>}</div><div className="v">{v}<small>{u}</small></div><div className="s">{sub}</div></div>
+            </a>))}
         </div>
 
         <div className="sec-title"><h2>리소스 탐색</h2><span className="d">실제 등록된 데이터를 분류별로 둘러봅니다</span><a className="more" onClick={() => go("/search?tab=dataset")}>전체 검색 →</a></div>
