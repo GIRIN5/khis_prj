@@ -1,11 +1,11 @@
-// 데이터셋 상세 (검색 API v1 API-02, 11/24) - 개요 · 상세 정보(표준 메타데이터 전체는 펼쳐 보기) · 항목정의서 · 이 데이터로 연구된 논문·연구자 · 관련 데이터셋 / 오른쪽 이용 신청 (11/19 개편)
+// 데이터셋 상세 (검색 API v1 API-02, 11/24) - 개요 · 상세 정보(HealthDCAT-KR 55개 전체를 기본으로, 빈 값도 칸 표시 11/26) · 항목정의서 · 이 데이터로 연구된 논문·연구자 · 관련 데이터셋 / 오른쪽 이용 신청 (11/19 개편)
 import { useEffect, useState } from "react";
-import { api, day } from "../api";
+import { api } from "../api";
 import { go } from "../router";
 import { useCart } from "../store";
 import { Badge, Btn, Empty, Icon, Overlay, Spinner } from "../components/ui";
 import { on, SOON } from "../features";
-import { CHANNEL_KO, PaperCard, PaperDrawer, ResearcherChips, ResearcherDrawer, fmtN } from "../components/Catalog";
+import { CHANNEL_KO, PaperCard, ResearcherChips, ResearcherDrawer, fmtN } from "../components/Catalog";
 
 const val = (items, code) => (items.find((i) => i.code === code)?.values || []).filter((v) => v.value).map((v) => v.value);
 
@@ -14,9 +14,6 @@ export default function DatasetDetail({ route }) {
   const vid = route.query.v;
   const oid = route.query.o;
   const [d, setD] = useState(null);
-  const [full, setFull] = useState(false);
-  const [ev, setEv] = useState(false);
-  const [paper, setPaper] = useState(null);
   const [who, setWho] = useState(null);
   const [papers, setPapers] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -26,7 +23,7 @@ export default function DatasetDetail({ route }) {
     const p = new URLSearchParams();
     if (vid) p.set("version_id", vid);
     if (oid) p.set("offering_id", oid);
-    setD(null); setFull(false);
+    setD(null);
     api(`/api/v1/datasets/${id}?${p}`).then((x) => { setD(x); setPapers(x.papers?.items || []); }).catch(() => setD({ error: true }));
   }, [id, vid, oid]);
   if (!d) return <div className="content"><Empty><Spinner /> 불러오는 중…</Empty></div>;
@@ -39,8 +36,6 @@ export default function DatasetDetail({ route }) {
   const desc = v1("DS_DESCRIPTION");
   const kws = val(items, "DS_KEYWORD");
   const period = v1("DS_TEMPORAL");
-  const persons = v1("DS_NUMBEROFUNIQUEINDIVIDUALS");
-  const patientTxt = v1("HDP_PATIENT_TXT");
   const cycle = v1("HDP_UPDATE_CYCLE");
   const pc = { total: d.papers?.total || 0, checked: d.papers?.reviewed || 0 };
   const inCart = has(id);
@@ -48,6 +43,9 @@ export default function DatasetDetail({ route }) {
   const applyOff = portal && !on("apply");          // 포털 신청은 활용 신청 기능이 켜져야 함 (외부 기관 사이트 링크는 항상 가능)
   const nElem = tables.reduce((a, t) => a + t.elements.length, 0);
   const yr = period ? period.replace(/-\d\d-\d\d/g, "") : "-";
+  // 신청 버튼 이름: 창구 이름이 짧으면 그대로, 안내 문장처럼 길면 창구·기관 이름으로 (긴 문장은 상세 표 '신청 창구'에 있음) 11/26
+  const chName = d.channel && d.channel !== "공공직접" ? CHANNEL_KO[d.channel] || d.channel : d.organization;
+  const applyName = ac.apply_channel && ac.apply_channel.length <= 16 ? ac.apply_channel : chName;
   const apply = () => {
     api(`/api/v2/datasets/${id}/apply-click${d.offering_id ? `?offering_id=${d.offering_id}` : ""}`, { method: "POST", quiet: true }).catch(() => {});
     if (portal) { if (!inCart) toggle({ dataset_id: id, title, org_nm: d.organization }); go("/apply"); }
@@ -57,12 +55,6 @@ export default function DatasetDetail({ route }) {
     setBusy(true);
     api(`/api/v2/datasets/${id}/papers?offset=${papers.length}&limit=20`).then((r) => setPapers([...papers, ...r.items])).finally(() => setBusy(false));
   };
-  const info = [
-    ["기관명", d.organization], ["데이터명", title], ["수집 기간", yr], ["주제", val(items, "DS_THEME").join(", ")],
-    ["데이터 항목정보", v1("HDP_ITEM_INFO")], ["테이블 수", v1("HDP_TABLE_CNT") || (tables.length || null)], ["컬럼 수", v1("HDP_COLUMN_CNT")],
-    ["데이터 파일 수", v1("HDP_FILE_CNT")], ["환자 수", patientTxt || (persons && `${fmtN(persons)}명`)], ["최종 업데이트", v1("HDP_LAST_UPDATE")],
-    ["업데이트 주기", cycle], ["데이터 샘플정보", v1("HDP_SAMPLE_INFO")], ["비고", v1("HDP_NOTE")],
-  ].filter(([, x]) => x);
   return (
     <>
       <section className="dhero"><div className="dhero-in">
@@ -76,9 +68,7 @@ export default function DatasetDetail({ route }) {
         <div className="org"><Icon n="hub" />{d.organization}</div>
         <div className="dfacts">
           <div><div className="v">{yr}</div><div className="k">수집 기간</div></div>
-          <div><div className="v">{patientTxt || (persons ? `${fmtN(persons)}명` : "-")}</div><div className="k">대상자 수</div></div>
           <div><div className="v">{cycle || "-"}</div><div className="k">갱신 주기</div></div>
-          <div><div className="v">{fmtN(pc.total)}<small>편</small></div><div className="k">이 데이터로 연구된 논문</div></div>
         </div>
       </div></section>
 
@@ -92,14 +82,8 @@ export default function DatasetDetail({ route }) {
               {kws.length > 0 && <div className="mt">{kws.map((k) => <span key={k} className="tagchip">#{k}</span>)}</div>}
             </div>
 
-            <div className="card"><h3>데이터셋 상세 정보<span className="spacer" />
-              <Btn size="sm" kind={full ? "" : "navy"} onClick={() => setFull(!full)}>{full ? "간단히 보기" : "표준 메타데이터 전체 보기"}</Btn></h3>
-              {!full ? (
-                <table className="info-tbl"><tbody>{info.map(([k, x]) => <tr key={k}><th>{k}</th><td style={{ whiteSpace: "pre-wrap" }}>{x}</td></tr>)}
-                  {ac.apply_channel && <tr><th>신청 창구</th><td>{ac.apply_channel}</td></tr>}
-                  {ac.apply_guide && <tr><th>데이터 신청절차</th><td style={{ whiteSpace: "pre-wrap" }}>{ac.apply_guide}</td></tr>}
-                </tbody></table>
-              ) : <FullMeta d={d} ev={ev} setEv={setEv} />}
+            <div className="card"><h3>데이터셋 상세 정보</h3>
+              <FullMeta d={d} />
             </div>
 
             {nElem > 0 && <div className="card"><h3>항목정의서 <span className="card-sub">테이블 {tables.length}개 · 항목 {nElem}개</span></h3>
@@ -107,7 +91,7 @@ export default function DatasetDetail({ route }) {
             </div>}
 
             <div className="card" id="papers"><h3>이 데이터로 연구된 논문<span className="card-sub">{pc.total ? `검수 완료 ${fmtN(pc.checked)} · 자동 분류 ${fmtN(pc.total - pc.checked)} · 검수 완료 먼저, 최신순` : ""}</span></h3>
-              {papers.length ? papers.map((p) => <PaperCard key={`${p.source}-${p.pmid}`} p={{ ...p, datasets: p.datasets?.filter((x) => x.dataset_id !== id) }} onOpen={on("research") ? setPaper : undefined} />)
+              {papers.length ? papers.map((p) => <PaperCard key={`${p.source}-${p.pmid}`} p={{ ...p, datasets: p.datasets?.filter((x) => x.dataset_id !== id) }} onOpen={on("research") ? (id) => go(`/paper/${encodeURIComponent(id)}`) : undefined} />)
                 : <div className="muted">아직 연결된 논문이 없습니다.</div>}
               {pc.total > papers.length && <div className="row center mt"><Btn size="sm" disabled={busy} onClick={more}>{busy ? "불러오는 중…" : `더 보기 (${fmtN(pc.total - papers.length)}편 남음)`}</Btn></div>}
               <div className="muted small mt">PubMed·KCI에서 모은 논문 중 이 데이터를 분석에 실제로 쓴 것으로 분류한 논문입니다. 담당자가 확인한 것은 '검수 완료', 검색식·규칙·AI로 분류한 것은 '자동 분류'로 표시합니다.</div>
@@ -125,11 +109,9 @@ export default function DatasetDetail({ route }) {
 
           <div className="sticky-side">
             <div className="side-card apply-card">
-              <div className="muted small center">이 데이터셋 이용 신청</div>
               <div className="ac-t">{portal ? "포털에서 신청" : `${CHANNEL_KO[d.channel] || "제공기관"}에서 신청`}</div>
-              {ac.difficulty && <div className="center"><Badge tone={ac.difficulty === "하" ? "ok" : ac.difficulty === "상" ? "bad" : "warn"}>구득 난이도 {ac.difficulty}</Badge></div>}
               <Btn kind="primary" icon={portal ? "doc" : "ext"} className={`w100 ${applyOff || (!portal && !ac.url) ? "soon" : ""}`}
-                disabled={applyOff || (!portal && !ac.url)} title={applyOff ? SOON : !portal && !ac.url ? "신청 주소 확인 중" : undefined} onClick={apply}>{portal ? "이 데이터로 활용 신청" : `${ac.apply_channel || (d.channel && d.channel !== "공공직접" ? CHANNEL_KO[d.channel] || d.channel : d.organization)}에서 신청하기`}</Btn>
+                disabled={applyOff || (!portal && !ac.url)} title={applyOff ? SOON : !portal && !ac.url ? "신청 주소 확인 중" : undefined} onClick={apply}>{portal ? "이 데이터로 활용 신청" : `${applyName}에서 신청하기`}</Btn>
               {on("apply") && <Btn icon={inCart ? "check" : "cart"} className="w100" onClick={() => toggle({ dataset_id: id, title, org_nm: d.organization })}>{inCart ? "담음 · 연구계획서 근거" : "담기 (연구계획서 근거로)"}</Btn>}
               <dl className="ac-dl">
                 {(ac.irb || ac.cost) && <><dt>IRB · 비용</dt><dd>{[ac.irb && `IRB ${ac.irb}`, ac.cost].filter(Boolean).join(" · ")}</dd></>}
@@ -151,64 +133,42 @@ export default function DatasetDetail({ route }) {
               {d.structure.children.length > 0 && <div style={{ fontSize: 13 }}><div className="muted small">하위 {d.structure.children.length}개</div>
                 <div className="kids">{d.structure.children.map((c) => <a key={c.dataset_id} onClick={() => go(`/dataset/${c.dataset_id}`)}>{(c.title || "").match(/\((\d{4})\)$/)?.[1] || c.title}</a>)}</div></div>}
             </div>}
-            <div className="side-card vlist"><h4><Icon n="history" style={{ width: 14, height: 14, verticalAlign: -2 }} /> 메타데이터 버전</h4>
-              {d.version.list.map((x) => (
-                <div key={x.version_id} className="vi">
-                  <b>v{x.seq}</b><Badge t={x.status} /><span className="muted" style={{ fontSize: 12 }}>{day(x.valid_from || x.updated_at)}</span><span className="spacer" />
-                  {x.version_id !== d.version.version_id && <a onClick={() => go(`/dataset/${id}?v=${x.version_id}`)}>보기</a>}
-                </div>))}
-              <a className="small" href={`/api/v2/dcat/${id}${d.offering_id ? `?offering_id=${d.offering_id}` : ""}`} target="_blank" rel="noreferrer"><Icon n="download" style={{ width: 13, height: 13, verticalAlign: -2 }} /> 메타데이터 내려받기 (JSON-LD)</a>
-            </div>
           </div>
         </div>
       </div>
-      {paper && <PaperDrawer pmid={paper} onClose={() => setPaper(null)} />}
       {who && <ResearcherDrawer id={who} onClose={() => setWho(null)} />}
       {codeSet && <CodeModal id={codeSet} onClose={() => setCodeSet(null)} />}
     </>
   );
 }
 
-/** HealthDCAT-KR 전체 (근거 포함) — '표준 메타데이터 전체 보기' */
-function FullMeta({ d, ev, setEv }) {
+/** HealthDCAT-KR 전체 — 값이 없어도 칸은 둠 (11/26) */
+function FullMeta({ d }) {
   return (
     <>
-      <div className="row mb" style={{ flexWrap: "wrap", gap: 6 }}>
-        <span className="muted small">HealthDCAT-KR {(d.record?.conformsTo || "").split(" ").pop()}</span>
-        {d.fill_summary?.map((f) => <Badge key={f.status} tone={f.status === "확보" ? "ok" : f.status === "원본 필요" ? "bad" : f.status === "해당 없음" ? "" : "warn"}>{f.status} {f.count}</Badge>)}
-        <span className="spacer" />
-        <label className="row" style={{ fontSize: 13 }}><input type="checkbox" checked={ev} onChange={(e) => setEv(e.target.checked)} />근거(원문·문서·위치) 보기</label>
-      </div>
       {d.metadata.map((g) => {
-        const shown = g.items.filter((i) => i.values.some((v) => v.value) || ev);
-        if (!shown.length) return null;
+        const shown = g.items;                     // 값이 없어도 칸은 항상 둠 (11/26) — 빈 값은 API 의 empty_text 로 표시
         return (
           <div key={g.class} className="mb">
             <h4>{g.label}</h4>
             <table className="info-tbl"><tbody>{shown.map((i) => (
               <tr key={i.attribute_id}>
-                <th>{i.label}{i.requirement === "필수" && <span style={{ color: "var(--bad)" }}> *</span>}<span className="rdf">{i.rdf}</span></th>
+                <th>{i.label}{i.requirement === "필수" && <span style={{ color: "var(--bad)" }}> *</span>}</th>
                 <td>
                   {i.values.filter((v) => v.value).map((v) => (
-                    <div key={v.seq} className="v">{i.code_set_id && v.code ? `${v.value} (${v.code})` : v.value}
-                      {ev && v.origin && <span className={`orig ${v.origin}`}>{v.origin}</span>}
-                      {ev && <span className="muted small"> · {v.scope}{v.offering_code ? ` ${v.offering_code}` : ""}</span>}</div>))}
-                  {!i.values.some((v) => v.value) && <span className="miss">{i.values[0]?.missing_reason || "미기재"}</span>}
-                  {ev && i.values.map((v) => v.evidence).filter((e) => e.raw || e.file).slice(0, 1).map((e) => (
-                    <div key="e" className="ev">{e.file && <div>📄 {e.file}{e.location ? ` · ${e.location}` : ""}{e.count > 1 ? ` 외 근거 ${e.count - 1}건` : ""}</div>}
-                      {e.raw && <div className="q">원문: “{e.raw.slice(0, 300)}”</div>}{e.note && <div>비고: {e.note.slice(0, 200)}</div>}</div>))}
+                    <div key={v.seq} className="v">{i.code_set_id && v.code ? `${v.value} (${v.code})` : v.value}</div>))}
+                  {!i.values.some((v) => v.value) && <span className="miss">{i.empty_text || "-"}</span>}
                 </td>
               </tr>))}
             </tbody></table>
           </div>
         );
       })}
-      <h4>카탈로그 레코드</h4>
+      <h4>신청 정보 <span className="rdf">포털 운영 항목 (HealthDCAT-KR 밖)</span></h4>
       <table className="info-tbl"><tbody>
-        <tr><th>등록 · 수정<span className="rdf">dct:issued · dct:modified</span></th><td>{day(d.record?.issued)} · {day(d.record?.modified)}</td></tr>
-        <tr><th>상태<span className="rdf">adms:status</span></th><td>{d.record?.status}</td></tr>
-        <tr><th>준수 표준<span className="rdf">dct:conformsTo</span></th><td>{d.record?.conformsTo}</td></tr>
-        <tr><th>조회 · 신청 클릭</th><td>{fmtN(d.stats?.view_count)} · {fmtN(d.stats?.apply_count)}</td></tr>
+        <tr><th>신청 창구</th><td>{d.access?.apply_channel || "-"}</td></tr>
+        <tr><th>데이터 신청절차</th><td style={{ whiteSpace: "pre-wrap" }}>{d.access?.apply_guide || "-"}</td></tr>
+        <tr><th>신청 클릭 수</th><td>{fmtN(d.stats?.apply_count || 0)}</td></tr>
       </tbody></table>
     </>
   );

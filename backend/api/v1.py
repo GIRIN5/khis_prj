@@ -79,6 +79,59 @@ def search(q: str = "", category: str = "", topic: str = "", org: str = "", chan
     }
 
 
+# ------------------------------------------------------------------ 상세: HealthDCAT-KR 55개 전체 (11/26)
+EMPTY_TEXT = "-"          # 값이 없을 때 화면·API 에 같이 쓰는 표시 — 형식과 상관없이 '-' 로 통일 (11/26)
+
+
+def _sysval(value, loc=None):
+    ok = value not in (None, "")
+    return [{"value_seq": 1, "value": str(value) if ok else None, "code": None, "fill_status": "확보", "value_origin": "시스템",
+             "missing_reason": None, "scope": "공통", "offering_cd": None, "file_name": None, "evidence_loc": loc,
+             "raw_value": None, "note": None, "evidence_cnt": 0}] if ok else []
+
+
+def _full_meta(conn, d, v, stat, base_url):
+    """메타데이터 값(metadata_value) 항목 + 다른 테이블·시스템에 저장된 항목까지 HealthDCAT-KR 속성 전체를 같은 모양으로.
+    값이 없으면 values=[] 이고 empty_text 로 표시. 연계 인증키(ndi:pltfrmAccessToken)는 값을 절대 내보내지 않음"""
+    have = {i["attr_code"]: i for g in v.get("groups") or [] for i in g["items"]}
+    cat = conn.execute("""SELECT c.*, o.org_nm, cs.set_nm theme_set,
+                                 (SELECT count(DISTINCT x.dataset_id) FROM meta.offering x WHERE x.catalog_id=c.catalog_id AND x.status_cd='게시') n
+                          FROM meta.catalog c LEFT JOIN cmm.organization o ON o.org_id=c.publisher_org_id
+                          LEFT JOIN cmm.code_set cs ON cs.code_set_id=c.theme_code_set_id WHERE c.catalog_id=%s""",
+                       (v.get("catalog_id"),)).fetchone() or {}
+    o, rec = v.get("offering") or {}, v.get("record") or {}
+    day = lambda x: str(x)[:10] if x else None  # noqa: E731
+    sysv = {
+        "CAT_TITLE": cat.get("title"), "CAT_DESCRIPTION": cat.get("description_txt"), "CAT_PUBLISHER": cat.get("org_nm"),
+        "CAT_DATASET": f"{cat['n']}개 데이터셋" if cat.get("n") else None, "CAT_HOMEPAGE": cat.get("homepage_url"),
+        "CAT_LANGUAGE": cat.get("language_cd"), "CAT_LICENSE": cat.get("license_txt"), "CAT_ISSUED": day(cat.get("created_at")),
+        "CAT_MODIFIED": day(cat.get("updated_at") or cat.get("created_at")), "CAT_SPATIAL": cat.get("spatial_txt"),
+        "CAT_THEMETAXONOMY": cat.get("theme_set"), "CAT_SERVICE": None,
+        "DS_IDENTIFIER": d["dataset_cd"],
+        "DS_DISTRIBUTION": " · ".join(x for x in (v.get("access_type"), cat.get("title")) if x) or None,
+        "DIST_ACCESSURL": v.get("access_url") or base_url, "DS_PUBLISHER_MANAGER": v.get("provider"),
+        "SVC_SERVESDATASET": None,
+        "REC_MODIFIED": day(rec.get("modified")), "REC_ISSUED": day(rec.get("issued")), "REC_CONFORMSTO": rec.get("conformsTo"),
+        "REC_STATUS": rec.get("status"),
+        "NDI_VIEWCNT": stat["view_cnt"], "NDI_DOWNLOADCNT": 0, "NDI_PLTFRMACCESSTOKEN": None, "NDI_SRVCTYPE": "dataset",
+    }
+    by = {}
+    for a in M.attrs(conn):
+        code = a["attr_cd"]
+        if code in have:
+            it = dict(have[code])
+        else:
+            vals = _sysval(sysv.get(code), a.get("store_column_txt"))
+            it = {"attribute_id": a["attribute_id"], "attr_code": code, "label": a["label_ko"], "rdf": a["rdf_property"],
+                  "requirement": a["requirement_cd"], "code_set_id": a["code_set_id"], "values": vals}
+            if code == "NDI_PLTFRMACCESSTOKEN":
+                it["values"], it["empty_text"] = [], "비공개"
+        it["store"] = a["store_target_cd"]
+        it.setdefault("empty_text", EMPTY_TEXT)
+        by.setdefault(a["class_cd"], []).append(it)
+    return [{"class": c, "label": M.CLASS_KO.get(c, c), "items": by[c]} for c in M.CLASS_ORDER if c in by]
+
+
 # ------------------------------------------------------------------ API-02 상세
 @router.get("/datasets/{dataset_id}")
 def detail(dataset_id: int, offering_id: int | None = None, version_id: int | None = None, conn=Depends(read_db)):
@@ -132,15 +185,12 @@ def detail(dataset_id: int, offering_id: int | None = None, version_id: int | No
         },
         "metadata": [{"class": g["class"], "label": g["label"],
                       "items": [{"attribute_id": i["attribute_id"], "code": i["attr_code"], "label": i["label"], "rdf": i["rdf"],
-                                 "requirement": i["requirement"], "code_set_id": i["code_set_id"],
-                                 "values": [{"seq": x["value_seq"], "value": x["value"], "code": x["code"], "status": x["fill_status"],
-                                             "origin": x["value_origin"], "missing_reason": x["missing_reason"], "scope": x["scope"],
-                                             "offering_code": x["offering_cd"],
-                                             "evidence": {"file": x["file_name"], "location": x["evidence_loc"], "raw": x["raw_value"],
-                                                          "note": x["note"], "count": x["evidence_cnt"]}}
-                                            for x in i["values"]]} for i in g["items"]]}
-                     for g in v.get("groups") or []],
-        "fill_summary": [{"status": f["k"], "count": f["n"]} for f in v.get("fill") or []],
+                                 "requirement": i["requirement"], "code_set_id": i["code_set_id"], "store": i["store"],
+                                 "empty_text": i["empty_text"],
+                                 # 값만 공개 (11/26) — 채움 상태·값 출처·근거 파일·비운 사유 같은 내부 작업 정보는 관리자 API 에서만. 값이 없으면 values=[]
+                                 "values": [{"seq": x["value_seq"], "value": x["value"], "code": x["code"]}
+                                            for x in i["values"] if x["value"] not in (None, "")]} for i in g["items"]]}
+                     for g in _full_meta(conn, d, v, stat, base_url)],
         "version": {"version_id": v["dataset_version_id"], "seq": v["version_seq"], "status": v["status"],
                     "is_current": v["dataset_version_id"] == d["current_version_id"],
                     "list": conn.execute("""SELECT dataset_version_id version_id, version_no seq, status_cd status, valid_from_at valid_from,
@@ -199,9 +249,9 @@ def _suggest_rows(conn):
         add(r["title"], "데이터명", r["n"])
     for r in conn.execute("""SELECT org_nm, count(*) n FROM srch.search_doc WHERE org_nm IS NOT NULL GROUP BY org_nm"""):
         add(r["org_nm"], "기관", r["n"])
-    for r in conn.execute("""SELECT n.name_nm, min(s.org_nm) std, count(*) n FROM cmm.org_name n JOIN srch.search_doc s ON s.org_id = n.org_id
-                             WHERE n.is_search GROUP BY n.name_nm"""):
-        add(r["name_nm"], "기관", r["n"], r["std"] if r["std"] != r["name_nm"] else None)
+    for r in conn.execute("""SELECT n.org_nm, min(s.org_nm) std, count(*) n FROM cmm.org_name n JOIN srch.search_doc s ON s.org_id = n.org_id
+                             WHERE n.is_search GROUP BY n.org_nm"""):
+        add(r["org_nm"], "기관", r["n"], r["std"] if r["std"] != r["org_nm"] else None)
     for r in conn.execute("""SELECT k, count(*) n FROM srch.search_doc, unnest(keywords) k GROUP BY k"""):
         add(r["k"], "키워드", r["n"])
     _SUG.update(key=key, rows=rows)
@@ -239,8 +289,7 @@ def stats(conn=Depends(read_db)):
                                 count(DISTINCT dd.document_id) FILTER (WHERE dd.approval_cd='승인' OR dd.judged_by_cd='의정원') reviewed
                          FROM rsch.dataset_document dd JOIN rsch.document d USING (document_id)
                          WHERE dd.verdict_cd='확인' AND coalesce(dd.approval_cd,'') <> '반려' AND NOT d.is_retracted""").fetchone()
-    extra = conn.execute("""SELECT (SELECT count(DISTINCT dataset_id) FROM srch.search_doc) uniq,
-                                   CASE WHEN to_regclass('rsch.researcher') IS NOT NULL THEN (SELECT count(*) FROM rsch.researcher) END rs""").fetchone()
+    extra = conn.execute("SELECT count(DISTINCT dataset_id) uniq FROM srch.search_doc").fetchone()
     return {"datasets": s["datasets"], "by_provider_type": {"결합": s["combined"], "공통": s["common"]},
             "organizations": s["organizations"], "papers": p["papers"], "papers_reviewed": p["reviewed"],
-            "datasets_unique": extra["uniq"], "researchers": extra["rs"], "as_of": s["as_of"]}
+            "datasets_unique": extra["uniq"], "as_of": s["as_of"]}   # 연구자 수는 회원 수로 오해될 수 있어 제외 (11/26)

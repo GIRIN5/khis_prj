@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, dt, errText } from "../../api";
 import { go } from "../../router";
 import { Badge, Btn, Card, Empty, Field, Icon, Overlay, PageHead, Spinner, toast } from "../../components/ui";
+import { OrgPicker } from "./OrgAdmin";
 
 const FLOW = ["작성", "검증", "승인", "적용"];
 
@@ -61,10 +62,11 @@ function List() {
 function CreateModal({ onClose }) {
   const [o, setO] = useState(null);
   const [f, setF] = useState({ dataset_code: "", catalog_id: "", title: "", provider: "", category: "임상", dataset_type: "", access_type: "링크연결", access_url: "" });
+  const [org, setOrg] = useState({ text: "", org_id: null, new_org: null });
   useEffect(() => { api("/api/admin/meta/options").then((x) => { setO(x); setF((y) => ({ ...y, catalog_id: x.catalogs[0]?.catalog_id || "" })); }); }, []);
   const save = async () => {
     try {
-      const r = await api("/api/admin/meta/datasets", { method: "POST", body: { ...f, catalog_id: Number(f.catalog_id) }, quiet: true });
+      const r = await api("/api/admin/meta/datasets", { method: "POST", body: { ...f, catalog_id: Number(f.catalog_id), provider: org.text.trim(), provider_org_id: org.org_id || undefined, new_org: org.new_org || undefined }, quiet: true });
       onClose(); go(`/admin/datasets/${r.dataset_id}/v/${r.dataset_version_id}`);
     } catch (e) { toast(errText(e), "error"); }
   };
@@ -79,8 +81,7 @@ function CreateModal({ onClose }) {
           <Field label="데이터셋 코드 (고유)">{inp("dataset_code", { placeholder: "예: KCURE-OOO병원_위암" })}</Field>
           <Field label="카탈로그"><select value={f.catalog_id} onChange={(e) => setF({ ...f, catalog_id: e.target.value })}>{o.catalogs.map((c) => <option key={c.catalog_id} value={c.catalog_id}>{c.title}</option>)}</select></Field>
           <Field label="제목 (dct:title)" wide>{inp("title")}</Field>
-          <Field label="데이터 제공 기관 (dct:publisher)"><input list="orgs" value={f.provider} onChange={(e) => setF({ ...f, provider: e.target.value })} />
-            <datalist id="orgs">{o.orgs.map((x) => <option key={x.org_id} value={x.org_name} />)}</datalist></Field>
+          <div className="field wide"><span>데이터 제공 기관 (dct:publisher)</span><OrgPicker value={org} onChange={setOrg} /></div>
           <Field label="구분 (상위 분류)"><select value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{o.categories.map((c) => <option key={c}>{c}</option>)}</select></Field>
           <Field label="유형 (세부)">{inp("dataset_type", { placeholder: "예: 임상, Baseline, 표본" })}</Field>
           <Field label="신청 방식"><select value={f.access_type} onChange={(e) => setF({ ...f, access_type: e.target.value })}>{o.access_types.map((c) => <option key={c}>{c}</option>)}</select></Field>

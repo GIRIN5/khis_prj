@@ -8,10 +8,17 @@
                표준명 기관으로 바꾸고, 지금 이름은 표준명의 '표기변형' 이름으로 옮김. 지금 기관 행은 지우지 않고 사용 안 함 + 이어지는 기관(successor) 표시
   2. 상위 기관: parent_org_id 기록
   3. 별칭    : cmm.org_name 에 추가 (이미 있는 이름은 건너뜀)
+  4. 대조표  : data/org/기관명_대조표_*.xlsx (최신) 의 '확정 = Y' 줄 (11/27) — 한꺼번에 처리할 때용. 한 건씩은 관리자 › 기관 관리 화면
+               - 표준명 제안 칸 이름으로: 그 이름의 기관이 이미 있으면 1번처럼 합치고, 없으면 이름을 바꿈 (지금 이름은 '표기변형'으로 남김)
+               - 기준 출처 · 출처 코드 · 근거 URL · 기준 파일 · 확인자 · 확인일 기록 (V0002 칸)
+               - 상위 기관 제안 (괄호·'확인 필요'가 붙은 것은 건너뜀) · 별칭 (규칙) 추가
+               - 표준명이 '(나누기)' '(컨소시엄)' 처럼 괄호로 시작하는 줄은 사람이 따로 처리 → 건너뜀
   모든 변경은 cmm.audit_log 에 남김
 """
+import re
 import sys
 from collections import Counter
+from datetime import date, datetime
 from pathlib import Path
 
 import psycopg
@@ -22,6 +29,25 @@ from backend.core import config
 
 XLSX = Path(__file__).resolve().parent.parent / "data" / "org" / "기관_표준명_별칭사전(안).xlsx"
 WHO = "기관 사전 반영"
+ORG_DIR = XLSX.parent
+SRC_OK = {"사전", "행정", "심평원", "대학", "KCI", "사람 판단"}
+
+
+def cmp_rows():
+    """기관명 대조표 (최신 파일) '대조표' 시트 → 확정=Y 줄 [dict] (머리글 이름으로 읽음 — 칸 순서를 바꿔도 됨)"""
+    from openpyxl import load_workbook
+    fs = sorted(ORG_DIR.glob("기관명_대조표_*.xlsx"))
+    if not fs:
+        return None, []
+    ws = load_workbook(fs[-1], read_only=True, data_only=True)["대조표"]
+    it = ws.iter_rows(values_only=True)
+    head = [str(h or "").strip() for h in next(it)]
+    out = []
+    for r in it:
+        d = dict(zip(head, r))
+        if str(d.get("확정 (Y/N)") or "").strip().upper() == "Y" and d.get("지금 기관명"):
+            out.append(d)
+    return fs[-1], out
 
 
 def rows(ws, n):
@@ -46,19 +72,14 @@ def main(apply=False):
 
         def org(name):
             r = q("SELECT org_id FROM cmm.organization WHERE org_nm = %s AND is_active", (name,)) or \
-                q("SELECT n.org_id FROM cmm.org_name n JOIN cmm.organization o USING (org_id) WHERE n.name_nm = %s AND o.is_active", (name,))
+                q("SELECT n.org_id FROM cmm.org_name n JOIN cmm.organization o USING (org_id) WHERE n.org_nm = %s AND o.is_active", (name,))
             return r[0]["org_id"] if r else None
 
         fks = q("""SELECT conrelid::regclass::text t, a.attname col FROM pg_constraint k
                    JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY(k.conkey)
                    WHERE k.contype = 'f' AND k.confrelid = 'cmm.organization'::regclass AND conrelid <> 'cmm.org_name'::regclass""")
-        # 1) 표기 통합
-        for g, cur, _, std, _, why, _ in merge:
-            src, dst = org(cur), org(std)
-            if not src or not dst:
-                print(f"  ! {g} '{cur}' → '{std}': 기관을 찾지 못함 (건너뜀)"); continue
-            if src == dst:
-                n["통합 이미 됨"] += 1; continue
+
+        def merge_org(src, dst, cur, std, g, why):
             moved = []
             for f in fks:
                 k = c.execute(f"UPDATE {f['t']} SET {f['col']} = %s WHERE {f['col']} = %s", (dst, src)).rowcount
@@ -69,12 +90,21 @@ def main(apply=False):
                          WHERE org_id = %s""", (dst, src))
             c.execute("UPDATE cmm.organization SET is_active = FALSE, successor_org_id = %s, updated_at = now(), updated_by = %s WHERE org_id = %s",
                       (dst, WHO, src))
-            c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_val, after_val, reason_txt, changed_by)
+            c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
                          VALUES ('cmm.organization', %s, 'successor_org_id', '상태변경', %s, %s, %s, %s)""",
                       (src, Jsonb({"org_nm": cur, "is_active": True}), Jsonb({"successor": std, "is_active": False, "moved": moved}),
                        f"기관 표기 통합 ({g}): {why}", WHO))
             print(f"  {g} '{cur}' → '{std}' · {', '.join(moved) or '가리키는 행 없음'}")
             n["기관 통합"] += 1
+
+        # 1) 표기 통합
+        for g, cur, _, std, _, why, _ in merge:
+            src, dst = org(cur), org(std)
+            if not src or not dst:
+                print(f"  ! {g} '{cur}' → '{std}': 기관을 찾지 못함 (건너뜀)"); continue
+            if src == dst:
+                n["통합 이미 됨"] += 1; continue
+            merge_org(src, dst, cur, std, g, why)
         # 2) 상위 기관
         for a, b, why, _ in parent:
             x, p = org(a), org(b)
@@ -84,7 +114,7 @@ def main(apply=False):
             if old == p:
                 n["상위 기관 이미 있음"] += 1; continue
             c.execute("UPDATE cmm.organization SET parent_org_id = %s, updated_at = now(), updated_by = %s WHERE org_id = %s", (p, WHO, x))
-            c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_val, after_val, reason_txt, changed_by)
+            c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
                          VALUES ('cmm.organization', %s, 'parent_org_id', '수정', %s, %s, %s, %s)""",
                       (x, Jsonb({"parent_org_id": old}), Jsonb({"parent": b}), why, WHO))
             n["상위 기관 기록"] += 1
@@ -93,17 +123,88 @@ def main(apply=False):
             x = org(a)
             if not x:
                 print(f"  ! 별칭 '{name}': 기관 '{a}'을 찾지 못함 (건너뜀)"); continue
-            have = q("SELECT org_id FROM cmm.org_name WHERE name_nm = %s", (name,))
+            have = q("SELECT org_id FROM cmm.org_name WHERE org_nm = %s", (name,))
             if have:
                 n["별칭 이미 있음" if have[0]["org_id"] == x else "별칭 다른 기관이 사용 중 (건너뜀)"] += 1
                 if have[0]["org_id"] != x:
                     print(f"  ! 별칭 '{name}' 은 이미 다른 기관 이름 (건너뜀)")
                 continue
-            r = c.execute("INSERT INTO cmm.org_name (org_id, name_nm, name_type_cd, is_search) VALUES (%s,%s,%s,TRUE) RETURNING org_name_id",
+            r = c.execute("INSERT INTO cmm.org_name (org_id, org_nm, name_type_cd, is_search) VALUES (%s,%s,%s,TRUE) RETURNING org_name_id",
                           (x, name, typ)).fetchone()
-            c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, action_cd, after_val, reason_txt, changed_by)
+            c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, action_cd, after_json, reason_txt, changed_by)
                          VALUES ('cmm.org_name', %s, '등록', %s, %s, %s)""", (r["org_name_id"], Jsonb({"org": a, "name": name, "type": typ}), why, WHO))
             n["별칭 추가"] += 1
+        # 4) 기관명 대조표 확정 줄
+        from batch.org_std import alias_type
+        cf, crs = cmp_rows()
+        print(f"■ 대조표 확정=Y : {len(crs)}줄" + (f" ({cf.name})" if cf else " (대조표 파일 없음)"))
+        if crs and not q("SELECT 1 FROM information_schema.columns WHERE table_schema='cmm' AND table_name='organization' AND column_name='official_src_cd'"):
+            print("  ! 공식 출처 칸(official_src_cd)이 아직 없음 → 먼저  .\\.venv\\Scripts\\python -m batch.db_migrate up  (V0005) — 대조표 반영 건너뜀")
+            crs = []
+        for d in crs:
+            cur, std = str(d["지금 기관명"]).strip(), str(d.get("표준명 제안") or "").strip()
+            if not std or std.startswith("("):
+                print(f"  - '{cur}': 표준명 '{std}' — 사람이 따로 처리 (건너뜀)"); n["대조표 건너뜀"] += 1; continue
+            x = org(cur)
+            if not x:
+                print(f"  ! '{cur}': 기관을 찾지 못함 (건너뜀)"); continue
+            dst = org(std)
+            if dst and dst != x:                                   # 표준명 기관이 따로 있음 → 합침
+                merge_org(x, dst, cur, std, "대조표", "기관명 대조표 확정 — 같은 표준명")
+                x = dst
+            else:
+                nm = q("SELECT org_nm FROM cmm.organization WHERE org_id = %s", (x,))[0]["org_nm"]
+                if nm != std:                                      # 이름 바꾸기 (지금 이름은 표기변형으로 남김)
+                    c.execute("UPDATE cmm.org_name SET name_type_cd = '표기변형' WHERE org_id = %s AND name_type_cd IN ('공식', '표기')", (x,))
+                    if q("SELECT 1 FROM cmm.org_name WHERE org_id = %s AND org_nm = %s", (x, std)):
+                        c.execute("UPDATE cmm.org_name SET name_type_cd = '표기' WHERE org_id = %s AND org_nm = %s", (x, std))
+                    else:
+                        c.execute("INSERT INTO cmm.org_name (org_id, org_nm, name_type_cd, is_search) VALUES (%s,%s,'표기',TRUE)", (x, std))
+                    if not q("SELECT 1 FROM cmm.org_name WHERE org_id = %s AND org_nm = %s", (x, nm)):
+                        c.execute("INSERT INTO cmm.org_name (org_id, org_nm, name_type_cd, is_search) VALUES (%s,%s,'표기변형',TRUE)", (x, nm))
+                    c.execute("UPDATE cmm.organization SET org_nm = %s, updated_at = now(), updated_by = %s WHERE org_id = %s", (std, WHO, x))
+                    c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
+                                 VALUES ('cmm.organization', %s, 'org_nm', '수정', %s, %s, %s, %s)""",
+                              (x, Jsonb({"org_nm": nm}), Jsonb({"org_nm": std}), f"기관명 대조표 확정 ({cf.name})", WHO))
+                    print(f"  이름 '{nm}' → '{std}'"); n["표준명으로 이름 바꿈"] += 1
+            src = str(d.get("기준 출처") or "").strip()
+            when = d.get("확인일")
+            when = when.date() if isinstance(when, datetime) else when if isinstance(when, date) else date.today()
+            basis = dict(official_src_cd=src if src in SRC_OK else None, official_src_key=str(d.get("출처 코드") or "") or None,
+                         basis_url=str(d.get("근거 URL") or "") or None, basis_file_nm=str(d.get("기준 파일") or "") or None,
+                         confirmed_by=str(d.get("확인자") or "").strip() or WHO, confirmed_dt=when)
+            old = q("SELECT official_src_cd, official_src_key, basis_url, basis_file_nm, confirmed_by, confirmed_dt FROM cmm.organization WHERE org_id = %s", (x,))[0]
+            if {k: (str(v) if v is not None else None) for k, v in old.items()} != {k: (str(v) if v is not None else None) for k, v in basis.items()}:
+                c.execute("""UPDATE cmm.organization SET official_src_cd=%(official_src_cd)s, official_src_key=%(official_src_key)s, basis_url=%(basis_url)s,
+                             basis_file_nm=%(basis_file_nm)s, confirmed_by=%(confirmed_by)s, confirmed_dt=%(confirmed_dt)s,
+                             updated_at=now(), updated_by=%(who)s WHERE org_id=%(x)s""", dict(basis, who=WHO, x=x))
+                c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
+                             VALUES ('cmm.organization', %s, 'official_src_cd', '수정', %s, %s, %s, %s)""",
+                          (x, Jsonb({k: str(v) if v is not None else None for k, v in old.items()}),
+                           Jsonb({k: str(v) if v is not None else None for k, v in basis.items()}), "기관 표준명 근거 기록", WHO))
+                n["근거 기록"] += 1
+            par = str(d.get("상위 기관 제안") or "").strip()
+            if par and not par.startswith("(") and "확인" not in par:
+                p = org(par)
+                if not p:
+                    print(f"  ! 상위 기관 '{par}' 을 찾지 못함 ('{std}')")
+                else:
+                    oldp = q("SELECT parent_org_id FROM cmm.organization WHERE org_id = %s", (x,))[0]["parent_org_id"]
+                    if oldp != p:
+                        c.execute("UPDATE cmm.organization SET parent_org_id = %s, updated_at = now(), updated_by = %s WHERE org_id = %s", (p, WHO, x))
+                        c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
+                                     VALUES ('cmm.organization', %s, 'parent_org_id', '수정', %s, %s, %s, %s)""",
+                                  (x, Jsonb({"parent_org_id": oldp}), Jsonb({"parent": par}), "기관명 대조표 확정", WHO))
+                        n["상위 기관 기록"] += 1
+            for a in [a.strip() for a in re.split(r"\s*/\s*", str(d.get("별칭 (규칙)") or "")) if a.strip()]:
+                have = q("SELECT org_id FROM cmm.org_name WHERE org_nm = %s", (a,))
+                if have:
+                    if have[0]["org_id"] != x:
+                        print(f"  ! 별칭 '{a}' 은 이미 다른 기관 이름 (건너뜀)")
+                    continue
+                c.execute("INSERT INTO cmm.org_name (org_id, org_nm, name_type_cd, is_search) VALUES (%s,%s,%s,TRUE)",
+                          (x, a, alias_type(a, d.get("목록상 공식 이름") or "")))
+                n["별칭 추가"] += 1
         if not apply:
             c.rollback()
             print("■ 미리보기 (DB 변경 없음 — 반영하려면 --apply)")

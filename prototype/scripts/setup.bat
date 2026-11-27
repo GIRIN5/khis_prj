@@ -25,6 +25,6 @@ if not exist .env (
   exit /b 0
 )
 
-echo [3/3] Creating databases and synthetic data ...
+echo [3/3] Creating databases ...
 .venv\Scripts\python -m prototype.setup.setup_db %*
 pause

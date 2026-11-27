@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
 
 from backend.services import metadata as M
+from backend.services import orgs as OG
 
 from backend.services import search as SR
 from backend.services import papers as P
@@ -183,7 +184,8 @@ def queue(conn=Depends(_db)):
                                   LEFT JOIN LATERAL (SELECT title FROM srch.search_doc x WHERE x.dataset_id=d.dataset_id LIMIT 1) s ON TRUE
                                   GROUP BY 1,2 HAVING count(*) FILTER (WHERE p.verdict_cd='미검수' OR (p.verdict_cd='확인' AND p.approval_cd IS NULL)) > 0
                                   ORDER BY waiting DESC""").fetchall(),
-        "search_holds": search_holds_rows(conn)}
+        "search_holds": search_holds_rows(conn),
+        "orgs_pending": OG.pending_count(conn)}
 
 
 @admin.get("/options")
@@ -198,6 +200,13 @@ def options(conn=Depends(_db)):
 @admin.post("/datasets")
 def create_dataset(b: dict = Body(...), conn=Depends(_db)):
     """새 데이터셋 + 제공 1건 (+ 1번 버전 '작성' 상태)"""
+    if b.get("provider_org_id"):            # 등록 화면 기관 칸: 기존 기관을 골랐으면 그 이름으로
+        r = conn.execute("SELECT org_nm FROM cmm.organization WHERE org_id=%s AND is_active", (b["provider_org_id"],)).fetchone()
+        if not r:
+            raise HTTPException(422, "고른 기관을 찾을 수 없습니다")
+        b["provider"] = r["org_nm"]
+    elif b.get("new_org"):
+        b["provider"] = (b["new_org"].get("display_nm") or "").strip()
     need = [k for k in ("dataset_code", "catalog_id", "title", "provider") if not b.get(k)]
     if need:
         raise HTTPException(422, f"필수 입력 누락: {', '.join(need)}")
@@ -212,7 +221,15 @@ def create_dataset(b: dict = Body(...), conn=Depends(_db)):
                         VALUES (%s,%s,%s,%s,%s,%s,'관리자')""",   # 창구는 카탈로그가 정함 (11/17 #6)
                      (b["dataset_code"], did, b["catalog_id"], b.get("provider_type") or "단독",
                       M.ACCESS_CD.get(b.get("access_type") or "링크연결", "LINK"), b.get("access_url")))
-        org = M.ensure_org(conn, b["provider"])
+        if b.get("provider_org_id"):
+            org = int(b["provider_org_id"])
+        elif b.get("new_org"):
+            try:
+                org = OG.create(conn, dict(b["new_org"], raw_nm=b["new_org"].get("raw_nm")), user="관리자")
+            except OG.OrgError as e:
+                raise HTTPException(422, str(e))
+        else:
+            org = M.ensure_org(conn, b["provider"], user="관리자", source=f"데이터셋 등록 {b['dataset_code']}")
         vid = conn.execute("""INSERT INTO meta.dataset_version (dataset_id, version_no, profile_id, provider_org_id, status_cd,
                               created_by, updated_by, change_txt) VALUES (%s,1,%s,%s,'작성','관리자','관리자','신규 등록')
                               RETURNING dataset_version_id""", (did, M.profile_id(conn), org)).fetchone()["dataset_version_id"]
@@ -333,6 +350,81 @@ def version_delete(version_id: int, conn=Depends(_db)):
     return {"ok": True}
 
 
+# ================================================================ 관리자: 기관 관리 (기관 확인 관문 — 11/27)
+def _org_err(e):
+    raise HTTPException(422 if isinstance(e, OG.OrgError) else 409, str(e))
+
+
+def _refresh_orgs(conn, ds, note):
+    if not ds:
+        return None
+    try:
+        r = M.refresh_search(conn, ds, note)
+        return r.get("status_cd")
+    except RuntimeError as e:
+        return f"검색 갱신 실패: {e}"
+
+
+@admin.get("/orgs")
+def org_list(status: str = "", q: str = "", conn=Depends(_db)):
+    try:
+        return OG.list_orgs(conn, status, q)
+    except OG.OrgError as e:
+        _org_err(e)
+
+
+@admin.get("/orgs/lookup")
+def org_lookup(q: str = "", conn=Depends(_db)):
+    return OG.lookup(conn, q)
+
+
+@admin.get("/orgs/{org_id}")
+def org_detail(org_id: int, conn=Depends(_db)):
+    try:
+        r = OG.detail(conn, org_id)
+    except OG.OrgError as e:
+        _org_err(e)
+    if not r:
+        raise HTTPException(404)
+    r["all_orgs"] = conn.execute("SELECT org_id, org_nm FROM cmm.organization WHERE is_active AND org_id <> %s ORDER BY org_nm",
+                                 (org_id,)).fetchall()
+    return r
+
+
+@admin.post("/orgs/{org_id}/confirm")
+def org_confirm(org_id: int, b: dict = Body(...), conn=Depends(_db)):
+    try:
+        with conn.transaction():
+            r = OG.confirm(conn, org_id, b, user=b.get("user") or "관리자")
+    except (OG.OrgError, psycopg.errors.UniqueViolation) as e:
+        _org_err(e)
+    r["search"] = _refresh_orgs(conn, OG.datasets_of(conn, [org_id]), f"기관 확정 #{org_id}") if r["renamed"] else None
+    return r
+
+
+@admin.post("/orgs/{org_id}/merge")
+def org_merge(org_id: int, b: dict = Body(...), conn=Depends(_db)):
+    if not b.get("target_org_id"):
+        raise HTTPException(422, "합칠 기관을 고르세요")
+    try:
+        with conn.transaction():
+            r = OG.merge(conn, org_id, int(b["target_org_id"]), user=b.get("user") or "관리자", reason=b.get("reason") or "")
+    except (OG.OrgError, psycopg.errors.UniqueViolation) as e:
+        _org_err(e)
+    r["search"] = _refresh_orgs(conn, r["datasets"], f"기관 합침 #{org_id} → #{b['target_org_id']}")
+    return r
+
+
+@admin.post("/orgs")
+def org_create(b: dict = Body(...), conn=Depends(_db)):
+    try:
+        with conn.transaction():
+            oid = OG.create(conn, b, user=b.get("user") or "관리자")
+    except (OG.OrgError, psycopg.errors.UniqueViolation) as e:
+        _org_err(e)
+    return {"org_id": oid}
+
+
 # ================================================================ 관리자: 검색 문서 갱신 · 시험
 @admin.post("/search-index")
 def search_index(b: dict = Body(default={}), conn=Depends(_db)):
@@ -431,7 +523,7 @@ def attributes(conn=Depends(_db)):
     sets = conn.execute("""SELECT cs.code_set_id, cs.set_nm code_set_name, cs.system_nm system_name FROM cmm.code_set cs
                            WHERE cs.system_type_cd IN ('LV1_VOCAB','PORTAL')
                            ORDER BY cs.code_set_id""").fetchall()
-    hist = conn.execute("""SELECT audit_id hist_id, action_cd action, after_val, changed_at FROM cmm.audit_log
+    hist = conn.execute("""SELECT audit_id hist_id, action_cd action, after_json, changed_at FROM cmm.audit_log
                            WHERE entity_nm IN ('attribute','profile_attribute') ORDER BY audit_id DESC LIMIT 30""").fetchall()
     return {"attributes": rows, "profiles": prof, "code_sets": sets, "history": hist}
 

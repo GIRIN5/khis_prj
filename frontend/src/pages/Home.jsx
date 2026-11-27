@@ -1,9 +1,9 @@
-// 홈 - 의정원 프로토타입 구성: 히어로(통합 검색 + 연계 서비스) · 현황 · 리소스 탐색 · 참여 기관 (11/19 개편)
+// 홈 - 의정원 프로토타입 구성: 히어로(통합 검색 + 연계 서비스) · 현황 · 리소스 탐색 (11/19 개편 · 11/26 참여 기관 띠·연구자 수 제외)
 import { useEffect, useState } from "react";
 import { api, day } from "../api";
 import { go } from "../router";
 import { Badge, Icon } from "../components/ui";
-import { DatasetCard, fmtN, fromV1 } from "../components/Catalog";
+import { fmtN } from "../components/Catalog";
 import SuggestInput from "../components/Suggest";
 import { on, SOON, TAB_FEATURE } from "../features";
 
@@ -53,19 +53,11 @@ export default function Home() {
   const [q, setQ] = useState("");
   const [s, setS] = useState(null);
   const [tp, setTp] = useState(null);
-  const [orgs, setOrgs] = useState([]);
-  const [top, setTop] = useState([]);
   const [apps, setApps] = useState([]);
   useEffect(() => {
-    // 검색 API v1: API-05 등록 규모 · API-03 주제 바로가기 · API-01 검색(모든 구분 + 활용 논문순) (11/24)
+    // 검색 API v1: API-05 등록 규모 · API-03 주제 바로가기(구분·주제) (11/26 '연구에 많이 쓰인 데이터셋'·참여 기관 띠 제외)
     api("/api/v1/stats/summary", { quiet: true }).then(setS).catch(() => {});
-    api("/api/v1/topics", { quiet: true }).then((t) => {
-      setTp(t);
-      return api(`/api/v1/datasets/search?sort=papers&size=8`, { quiet: true }).then((r) => {
-        setTop(r.items.map(fromV1).filter((d) => d.paper_cnt > 0).slice(0, 4));
-        setOrgs(r.facets.organization.map((o) => o.value));
-      });
-    }).catch(() => {});
+    api("/api/v1/topics", { quiet: true }).then(setTp).catch(() => {});
     if (on("apply")) api("/api/research/applications", { quiet: true }).then((a) => setApps((a || []).filter((x) => x.title))).catch(() => {});
   }, []);
   const grp = (k) => tp?.groups?.find((g) => g.key === k)?.items || [];
@@ -76,7 +68,7 @@ export default function Home() {
     ["hub", "임상데이터", "병원 EMR·CDW 등 의료기관이 보유·제공하는 데이터", cnt("category", "임상"), "건", filterLink("category", "임상")],
     ["activity", "공공데이터", "질병관리청·건강보험공단 등 공공기관 보유 데이터", cnt("category", "공공"), "건", filterLink("category", "공공")],
     ...topics.map(([t, n], i) => [["db", "flask", "users", "doc"][i], t, `주제 '${t}'로 분류된 데이터셋`, n, "건", filterLink("topic", t)]),
-    ["globe", "참여 기관", "데이터를 제공하는 의료기관·공공기관을 지도로 봅니다.", s?.organizations, "곳", "/datamap"],
+    ["globe", "참여 공급 기관", "데이터를 공급하는 의료기관·공공기관을 지도로 봅니다.", s?.organizations, "곳", "/datamap"],
   ];
   return (
     <>
@@ -102,12 +94,11 @@ export default function Home() {
       </section>
       <div className="content">
         {/* 현황 카드도 누르면 해당 목록으로 (11/24) — 꺼진 기능으로 가는 카드는 '준비 중' */}
-        <div className="kpis k4">
+        <div className="kpis k3">
           {[
             ["db", "등록 데이터셋", fmtN(s?.datasets), "건", `제공 창구 기준 · 실제 데이터 ${fmtN(s?.datasets_unique)}개`, "/search?tab=dataset", "search"],
-            ["hub", "참여 기관", fmtN(s?.organizations), "곳", "의료기관·공공기관", on("datamap") ? "/datamap" : "/search?tab=dataset", "search"],
+            ["hub", "참여 공급 기관", fmtN(s?.organizations), "곳", "데이터를 공급하는 의료기관·공공기관", on("datamap") ? "/datamap" : "/search?tab=dataset", "search"],
             ["book", "데이터 활용 논문", fmtN(s?.papers_reviewed), "편", `검수 완료 기준 · 자동 분류 포함 ${fmtN(s?.papers)}편`, "/search?tab=dataset&sort=papers", "search"],
-            ["users", "연구자", fmtN(s?.researchers), "명", "활용 논문의 저자", "/search?tab=research", "research"],
           ].map(([ic, k, v, u, sub, link, f]) => (
             <a key={k} className={`kpi kpi-link ${on(f) ? "" : "soon"}`} title={on(f) ? undefined : SOON} onClick={() => on(f) && go(link)}>
               <span className="kic"><Icon n={ic} /></span>
@@ -115,7 +106,7 @@ export default function Home() {
             </a>))}
         </div>
 
-        <div className="sec-title"><h2>리소스 탐색</h2><span className="d">실제 등록된 데이터를 분류별로 둘러봅니다</span><a className="more" onClick={() => go("/search?tab=dataset")}>전체 검색 →</a></div>
+        <div className="sec-title"><h2>분류별 <strong>리소스 탐색</strong></h2><span className="d">실제 등록된 데이터를 분류별로 둘러봅니다</span><a className="more" onClick={() => go("/search?tab=dataset")}>전체 검색 ↗</a></div>
         <div className="res-grid">
           {RES.map(([ic, t, d, n, u, link]) => (
             <a key={t} className={`res-card ${link === "/datamap" && !on("datamap") ? "soon" : ""}`} title={link === "/datamap" && !on("datamap") ? SOON : undefined}
@@ -127,14 +118,9 @@ export default function Home() {
           ))}
         </div>
 
-        {top.length > 0 && <>
-          <div className="sec-title"><h2>연구에 많이 쓰인 데이터셋</h2><span className="d">이 데이터로 나온 논문이 많은 순</span><a className="more" onClick={() => go("/search?tab=dataset&sort=papers")}>더 보기 →</a></div>
-          <div className="ds-list grid">{top.map((d) => <DatasetCard key={d.offering_id || d.dataset_id} d={d} />)}</div>
-        </>}
-
         {apps.length > 0 && (
           <>
-            <div className="sec-title"><h2>내 활용 신청</h2><a className="more" onClick={() => go("/apply")}>전체 →</a></div>
+            <div className="sec-title"><h2>내 <strong>활용 신청</strong></h2><a className="more" onClick={() => go("/apply")}>전체 →</a></div>
             <div className="card">
               <table><tbody>{apps.slice(0, 5).map((a) => (
                 <tr key={a.appl_id} style={{ cursor: "pointer" }} onClick={() => go(`/apply/${a.appl_id}`)}>
@@ -145,14 +131,6 @@ export default function Home() {
           </>
         )}
       </div>
-      {orgs.length > 0 && (
-        <section className="org-band">
-          <div className="org-band-h">참여 기관</div>
-          <div className="marquee"><div className="track">
-            {[...orgs, ...orgs].map((o, i) => <a key={i} onClick={() => go(filterLink("org", o))}>{o}</a>)}
-          </div></div>
-        </section>
-      )}
     </>
   );
 }

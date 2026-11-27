@@ -55,12 +55,8 @@ PORTAL_DB = os.getenv("PORTAL_DB", "hdp_portal")
 PORTAL_SCHEMA = os.getenv("PORTAL_SCHEMA", "public")   # v0.3: 테이블은 cmm·meta·srch·rsch·aply·ai 스키마 이름과 함께 씀 (옛 hdp 스키마 없음)
 PORTAL_URL = os.getenv("PORTAL_URL", "http://127.0.0.1:8000")
 
-# 가짜 병원 3곳: 기관코드 -> (기관명, 병원 DB명, Agent 인증키)
-HOSPITALS = {
-    "PNU": ("부산대학교병원(가상)", "hdp_hosp_pnu", os.getenv("AGENT_KEY_PNU", "dev-key-PNU")),
-    "KNU": ("경북대학교병원(가상)", "hdp_hosp_knu", os.getenv("AGENT_KEY_KNU", "dev-key-KNU")),
-    "CNU": ("전남대학교병원(가상)", "hdp_hosp_cnu", os.getenv("AGENT_KEY_CNU", "dev-key-CNU")),
-}
+# 의료기관 Agent: 설정 파일에 두지 않음 — 진짜 병원이 붙을 때 cmm.agent 에 등록 (인증키는 해시로만 보관)
+#   방법 · API 약속은 docs/가상병원_제거_기록_261127.md (11/27 가상병원 3곳과 시연용 Agent 제거)
 
 
 def dsn(dbname: str, search_path: str = None) -> str:

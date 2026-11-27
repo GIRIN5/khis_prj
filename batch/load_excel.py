@@ -14,6 +14,7 @@ A4 6단계
   ② 검증     V-01 데이터셋ID · 데이터명 · 기관명이 비어 있지 않을 것 / V-02 데이터셋ID 중복 없음 → 어긋나면 '보류'(사유 기록)
   ③ 정제     V-03 수집 연도는 4자리 숫자만(아니면 비우고 원문 보관) / V-04 업데이트 일자 'YYYY. M.'(안 되면 원문)
              V-05 기관명: 표준명·별칭(cmm.organization · cmm.org_name)에 있으면 표준명, 없으면 원문으로 기관을 만들고 결과서 '기관명 보강 목록'에
+                          (공식 목록 색인에서 찾은 표준명 후보 · 출처 · 코드를 함께 적음 — 11/27)
   ④ 저장     데이터셋ID(= 제공 코드) 기준으로 갱신 또는 추가. 바뀐 데이터셋만 새 버전(이전 버전은 '종료'로 남김)
   ⑤ 검색     검색 문서를 '게시'만으로 다시 만들고 검색 시험 — 차단 케이스가 실패하면 적재 전체를 되돌림
   ⑥ 건수 대조 엑셀 ID 수 = 게시 + 보류, 제공유형별 건수, 검색 문서 수 = 게시 수 → 다르면 적재 전체를 되돌림
@@ -226,9 +227,29 @@ def org_of(ctx, name, ds):
         if std != name:
             ctx["org_std"][(name, std)].append(ds)
         return oid
-    oid = M.ensure_org(c, name)
-    ctx["org_new"][name].append(ds)
+    from backend.services import orgs
+    near = orgs.find_key(c, name)                 # 띄어쓰기·법인 표기만 다른 이름 → 기존 기관 (표기는 별칭으로 남음)
+    oid = M.ensure_org(c, name, user="엑셀 적재", source=f"의정원 엑셀 {ds}")
+    if near:
+        std = c.execute("SELECT org_nm FROM cmm.organization WHERE org_id=%s", (oid,)).fetchone()["org_nm"]
+        ctx["org_std"][(name, std)].append(ds)
+        return oid
+    ctx["org_new"][name].append(ds)               # 미확정 기관 — 관리자 › 기관 관리에서 확인
+    if name not in ctx.setdefault("org_cand", {}):
+        ctx["org_cand"][name] = org_candidate(ctx, name)
     return oid
+
+
+def org_candidate(ctx, name):
+    """처음 보는 기관명 → 공식 기관 목록(cmm.org_registry)에서 후보 (출처 순서: 행정 → 심평원 → 대학 → KCI).
+    후보는 결과서에만 적음 — 확정은 관리자 › 기관 관리에서"""
+    from backend.services import orgs
+    hits = orgs.official_candidates(ctx["c"], name, 5)
+    if not hits:
+        return ("", "", "", "공식 기관 목록에 없음 — 사람 판단")
+    h = hits[0]
+    more = f" 외 {len(hits) - 1}곳 — 확인" if len(hits) > 1 else ""
+    return (h["suggest_nm"], h["src"], h["code"], f"{h['how']}: {h['official_nm']}{more}" + ("" if h["current"] else " (현재 목록 아님)"))
 
 
 def write_values(c, vid, attr, off, vals, ctx, row, pref):
@@ -565,8 +586,9 @@ def write_report(out, path, prev_path, rows, rep, ctx, checks, hold, run_, missi
     sheet("종료", ["데이터셋ID", "데이터명", "이전 상태"], rep["ended"], [12, 50, 10])
     sheet("저장 못 함", ["엑셀 행", "데이터셋ID", "데이터명", "사유"], rep["unsaved"], [8, 12, 50, 60])
     sheet("건너뜀", ["데이터셋ID", "데이터명", "사유"], rep["skipped"], [12, 50, 60])
-    sheet("기관명 보강 목록", ["원문 기관명 (사전에 없음)", "데이터셋 수", "데이터셋ID"],
-          [(k, len(v), ", ".join(v)) for k, v in sorted(ctx["org_new"].items())], [40, 12, 60])
+    cand = ctx.get("org_cand", {})
+    sheet("기관명 보강 목록", ["원문 기관명 (미확정 기관으로 등록 — 관리자 › 기관 관리에서 확인)", "데이터셋 수", "데이터셋ID", "규칙 표기 제안", "공식 출처", "출처 코드", "공식 이름 · 메모"],
+          [(k, len(v), ", ".join(v), *cand.get(k, ("", "", "", ""))) for k, v in sorted(ctx["org_new"].items())], [40, 12, 40, 30, 10, 24, 40])
     sheet("기관명 표준화", ["엑셀 기관명", "표준명", "데이터셋 수"],
           [(k[0], k[1], len(v)) for k, v in sorted(ctx["org_std"].items())], [40, 40, 12])
     sheet("정제 메모", ["데이터셋ID", "규칙", "내용"], ctx["notes"], [12, 12, 80])

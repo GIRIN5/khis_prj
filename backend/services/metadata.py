@@ -157,7 +157,7 @@ def sensitive_scan(items):
 
 
 def audit(conn, entity, entity_id, action, before=None, after=None, user="관리자", field=None, reason=None):
-    conn.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_val, after_val, reason_txt, changed_by)
+    conn.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
                  (entity, entity_id, field, action, Jsonb(before) if before is not None else None,
                   Jsonb(after) if after is not None else None, reason, user or "관리자"))
@@ -169,24 +169,15 @@ def find_org(conn, name):
     if not name:
         return None
     r = conn.execute("""SELECT org_id FROM cmm.organization WHERE org_nm=%s
-                        UNION ALL SELECT org_id FROM cmm.org_name WHERE name_nm=%s LIMIT 1""", (name, name)).fetchone()
+                        UNION ALL SELECT org_id FROM cmm.org_name WHERE org_nm=%s LIMIT 1""", (name, name)).fetchone()
     return r["org_id"] if r else None
 
 
-def ensure_org(conn, name, org_type=None, agent_cd=None):
-    name = (name or "").strip()
-    if not name:
-        return None
-    oid = find_org(conn, name)
-    if oid:
-        return oid
-    if not org_type:
-        org_type = "중개포털" if "보건의료정보원" in name else "공공기관" if re.search(
-            r"중앙암등록|통계청|국가데이터처|심사평가원|심평원|건강보험|공단|질병관리청|국립", name) else "의료기관"
-    oid = conn.execute("INSERT INTO cmm.organization (org_nm, org_type_cd, created_by) VALUES (%s,%s,'시스템') RETURNING org_id",
-                       (name, org_type)).fetchone()["org_id"]
-    conn.execute("INSERT INTO cmm.org_name (org_id, name_nm, name_type_cd) VALUES (%s,%s,'공식')", (oid, name))
-    return oid
+def ensure_org(conn, name, org_type=None, agent_cd=None, user="시스템", source=None):
+    """기관명 → org_id (기관 확인 관문 backend.services.orgs.resolve — 11/27)
+    같은 이름 → 그 기관 / 띄어쓰기·법인 표기만 다름 → 그 기관(표기를 별칭으로) / 처음 보는 이름 → 미확정 기관 (관리자 › 기관 관리에서 확인)"""
+    from backend.services import orgs
+    return orgs.resolve(conn, name, org_type=org_type, user=user, source=source)
 
 
 # ------------------------------------------------------------------ 속성 (개념 attribute + 판별 구성 profile_attribute)

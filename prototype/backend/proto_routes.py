@@ -109,11 +109,11 @@ def receive_metadata(p: dict = Body(...), org=Depends(agent_auth), conn=Depends(
         ds_id = ds["dataset_id"] if ds else 0
         version = conn.execute("SELECT version_no FROM meta.dataset_version WHERE dataset_version_id=%s",
                                (vid,)).fetchone()["version_no"] if vid else None
-        conn.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, action_cd, after_val, reason_txt, changed_by)
+        conn.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, action_cd, after_json, reason_txt, changed_by)
                         VALUES ('meta.dataset',%s,'검수',%s,%s,'포털 자동 검수')""",
                      (ds_id, Jsonb(p.get("pii_findings") or []), f"{'반려' if leaked else '자동승인'}: {reason} [{code}]"))
         if vid and changed and prev:
-            conn.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, action_cd, after_val, reason_txt, changed_by)
+            conn.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, action_cd, after_json, reason_txt, changed_by)
                             VALUES ('meta.dataset',%s,'수정',%s,%s,'Agent')""", (ds_id, Jsonb(diff), f"항목정의서 개정 v{version}"))
         if vid:
             with conn.cursor() as cur:

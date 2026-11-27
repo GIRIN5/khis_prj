@@ -168,10 +168,10 @@ def appl_detail(conn, appl_id):
     a = _appl(conn, appl_id)
     vids = DOC.appl_versions(conn, a)
     a["datasets"] = conn.execute("""SELECT d.dataset_id, coalesce(s.title, d.dataset_cd) title, d.category_cd category, d.dataset_type_cd dataset_type,
-                                           o.org_nm, s.persons_num persons, v.dataset_version_id, v.version_no version_seq,
+                                           o.org_nm, s.person_cnt persons, v.dataset_version_id, v.version_no version_seq,
                                            CASE s.access_type_cd WHEN 'PORTAL' THEN '포털신청' ELSE '링크연결' END access_type, s.access_url
                                     FROM meta.dataset_version v JOIN meta.dataset d USING (dataset_id)
-                                    LEFT JOIN LATERAL (SELECT x.title, x.persons_num, f.access_type_cd, f.access_url FROM srch.search_doc x
+                                    LEFT JOIN LATERAL (SELECT x.title, x.person_cnt, f.access_type_cd, f.access_url FROM srch.search_doc x
                                                        JOIN meta.offering f USING (offering_id) WHERE x.dataset_id=d.dataset_id
                                                        ORDER BY (x.offering_cd=d.dataset_cd) DESC LIMIT 1) s ON TRUE
                                     LEFT JOIN cmm.organization o ON o.org_id=v.provider_org_id

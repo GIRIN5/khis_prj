@@ -55,7 +55,7 @@ export default function About({ route }) {
           <h2>포털이 하는 일</h2>
           <div className="kpis k4 mt">
             <div className="kpi"><div><div className="k">등록 데이터셋</div><div className="v">{fmtN(s?.offerings)}<small>건</small></div></div></div>
-            <div className="kpi"><div><div className="k">참여 기관</div><div className="v">{fmtN(s?.orgs)}<small>곳</small></div></div></div>
+            <div className="kpi"><div><div className="k">참여 공급 기관</div><div className="v">{fmtN(s?.orgs)}<small>곳</small></div></div></div>
             <div className="kpi"><div><div className="k">데이터 활용 논문</div><div className="v">{fmtN(s?.linked_papers)}<small>건</small></div></div></div>
             <div className="kpi"><div><div className="k">연구자</div><div className="v">{fmtN(s?.researchers)}<small>명</small></div></div></div>
           </div>

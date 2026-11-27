@@ -38,5 +38,4 @@ goto WAITFE
 start "" http://127.0.0.1:5173
 echo.
 echo All started (2 windows). To stop: scripts\dev\stop_all.bat
-echo Hospital agents (2nd/3rd phase demo): prototype\scripts\run_agents.bat
 timeout /t 5 /nobreak >nul

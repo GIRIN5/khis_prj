@@ -56,7 +56,7 @@ def model_update(model_id: str, b: dict = Body(...), conn=Depends(_db)):
         conn.execute(f"UPDATE ai.model SET {dbcol}=%s, updated_at=now() WHERE model_cd=%s",
                      (Jsonb(val) if col == "params" else val, model_id))
         # 모델 변경 이력은 공통 변경 이력으로 (v0.3 — 옛 tb_ai_model_hist 흡수). 대상 행은 문자 코드라 field_nm 에 모델 코드
-        conn.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_val, after_val, reason_txt, changed_by)
+        conn.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
                         VALUES ('ai.model', 0, %s, %s, %s, %s, %s, '관리자')""",
                      (model_id, {"상태변경": "상태변경", "버전변경": "배포"}.get(action, "수정"),
                       Jsonb({"column": col, "value": str(cur[col])}), Jsonb({"column": col, "value": str(val), "action": action}), b.get("memo")))
@@ -65,8 +65,8 @@ def model_update(model_id: str, b: dict = Body(...), conn=Depends(_db)):
 
 @router.get(A + "/models/{model_id}/history")
 def model_history(model_id: str, conn=Depends(_db)):
-    return conn.execute("""SELECT audit_id hist_id, field_nm model_id, coalesce(after_val->>'action', action_cd) action,
-                                  coalesce(before_val->>'value', before_val #>> '{}') before_val, coalesce(after_val->>'value', after_val #>> '{}') after_val,
+    return conn.execute("""SELECT audit_id hist_id, field_nm model_id, coalesce(after_json->>'action', action_cd) action,
+                                  coalesce(before_json->>'value', before_json #>> '{}') before_val, coalesce(after_json->>'value', after_json #>> '{}') after_val,
                                   reason_txt memo, changed_at created_at
                            FROM cmm.audit_log WHERE entity_nm='ai.model' AND field_nm=%s ORDER BY audit_id DESC""", (model_id,)).fetchall()
 

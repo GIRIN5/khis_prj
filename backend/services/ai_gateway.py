@@ -272,6 +272,108 @@ def generate(conn, model_id, system, user, *, want_json=False, ref_type=None, re
     raise AIUnavailable(f"AI 연결 실패 - {detail}", attempts)
 
 
+# ------------------------------------------------------------------ 진입점: 생성 (실시간 스트리밍, 11/26)
+def _sse_lines(r):
+    for line in r.iter_lines():
+        if line.startswith("data:"):
+            d = line[5:].strip()
+            if d and d != "[DONE]":
+                yield json.loads(d)
+
+
+def _stream_openai(ep, key, system, user, p):
+    base = (ep.get("base_url") or NVIDIA_BASE).rstrip("/")
+    body = {"model": ep["model_name"], "temperature": p.get("temperature", 0.3), "max_tokens": p.get("max_tokens", 2000), "stream": True,
+            "messages": [{"role": "system", "content": (p.get("system_prefix") + "\n" if p.get("system_prefix") else "") + system},
+                         {"role": "user", "content": user}]}
+    body.update(p.get("extra_body") or {})
+    if p.get("thinking") is False and "nemotron" in (ep.get("model_name") or "").lower():
+        body["chat_template_kwargs"] = {**body.get("chat_template_kwargs", {}), "enable_thinking": False}
+    with httpx.stream("POST", f"{base}/chat/completions", json=body, timeout=p.get("timeout_s") or config.AI_TIMEOUT,
+                      headers={"Authorization": f"Bearer {key}"} if key else {}) as r:
+        if r.status_code >= 400:
+            r.read()
+            _raise_for(r)
+        for j in _sse_lines(r):
+            t = ((j.get("choices") or [{}])[0].get("delta") or {}).get("content")
+            if t:
+                yield t
+
+
+def _stream_gemini(ep, key, system, user, p):
+    gen = {"temperature": p.get("temperature", 0.3), "maxOutputTokens": max(4096, p.get("max_tokens", 2000) * 2)}
+    with httpx.stream("POST", f"{GEMINI_BASE}/models/{ep['model_name']}:streamGenerateContent", params={"key": key, "alt": "sse"},
+                      timeout=p.get("timeout_s") or config.AI_TIMEOUT,
+                      json={"systemInstruction": {"parts": [{"text": system}]},
+                            "contents": [{"role": "user", "parts": [{"text": user}]}], "generationConfig": gen}) as r:
+        if r.status_code >= 400:
+            r.read()
+            _raise_for(r)
+        for j in _sse_lines(r):
+            for c in (j.get("candidates") or [])[:1]:
+                for part in (c.get("content") or {}).get("parts", []):
+                    if part.get("text"):
+                        yield part["text"]
+
+
+STREAM = {"nvidia": _stream_openai, "openai_compat": _stream_openai, "gemini": _stream_gemini}
+
+
+def _visible(full):
+    """지금까지 받은 글에서 화면에 보여 줄 부분: 닫힌 <think>…</think> 는 지우고, 아직 안 닫힌 <think> 부터는 숨김"""
+    t = re.sub(r"<think>.*?</think>", "", full, flags=re.S)
+    k = t.find("<think>")
+    return (t if k < 0 else t[:k]).lstrip()
+
+
+def generate_stream(conn, model_id, system, user, *, ref_type=None, ref_id=None, params=None):
+    """업무 모델로 생성하되 글자가 만들어지는 대로 내보냄. ("delta", 글자) … ("done", 메타) 를 차례로 yield.
+    첫 글자가 나오기 전에 실패하면 다음 연결로 넘어가고(generate 와 같은 순서), 글자가 나온 뒤 실패하면 AIError"""
+    m = get_model(conn, model_id)
+    if m["status"] == "중지":
+        raise AIUnavailable(f"관리자가 '{m['model_nm']}' 사용을 중지했습니다 (관리자 > AI 모델 관리)")
+    p = {**(m["params"] or {}), **(params or {})}
+    attempts = []
+    for rank, ep in enumerate(chain_endpoints(conn, m)):
+        if ep["kind"] != "chat" or ep["provider"] not in STREAM:
+            continue
+        if ep["status"] != "사용":
+            attempts.append({"endpoint_id": ep["endpoint_id"], "error": "연결 중지 상태"})
+            continue
+        key = _key(ep)
+        if not key and ep["provider"] != "openai_compat":
+            attempts.append({"endpoint_id": ep["endpoint_id"], "error": f"API 키 없음 (.env 의 {ep['key_env']})"})
+            continue
+        t0, full, sent, first_ms = time.time(), "", 0, None
+        try:
+            for piece in STREAM[ep["provider"]](ep, key, system, user, p):
+                full += piece
+                vis = _visible(full)
+                if len(vis) > sent:
+                    if first_ms is None:
+                        first_ms = int((time.time() - t0) * 1000)
+                    yield "delta", vis[sent:]
+                    sent = len(vis)
+            text = clean_text(full)
+            if not text:
+                raise AIError("빈 응답")
+            ms = int((time.time() - t0) * 1000)
+            log_call(conn, model_id=model_id, ep=ep, input_chars=len(system) + len(user), output_chars=len(text),
+                     latency_ms=ms, ok=True, fallback_rank=rank, ref_type=ref_type, ref_id=ref_id)
+            yield "done", {"model_name": ep["model_name"], "latency_ms": ms, "first_token_ms": first_ms, "fallback": rank > 0}
+            return
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, AIError) else f"{e.__class__.__name__}: {e}"
+            log_call(conn, model_id=model_id, ep=ep, input_chars=len(system) + len(user), output_chars=len(full),
+                     latency_ms=int((time.time() - t0) * 1000), ok=False, error_msg=msg, fallback_rank=rank,
+                     ref_type=ref_type, ref_id=ref_id)
+            if sent:                       # 이미 글자를 내보낸 뒤면 다른 모델로 이어 쓸 수 없음
+                raise AIError(f"답변 도중 연결이 끊겼습니다 ({msg[:120]})")
+            attempts.append({"endpoint_id": ep["endpoint_id"], "error": msg[:200]})
+    detail = " / ".join(f"{a['endpoint_id']}: {a['error']}" for a in attempts) or "연결된 AI가 없습니다"
+    raise AIUnavailable(f"AI 연결 실패 - {detail}", attempts)
+
+
 # ------------------------------------------------------------------ 진입점: 임베딩
 def embed_endpoint(conn):
     m = get_model(conn, "embedding")

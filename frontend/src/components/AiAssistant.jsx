@@ -1,31 +1,29 @@
 // 떠 있는 'AI 검색 도우미' - 시스템이 고른 데이터셋·논문만 근거로 답함 (대화형 AI 검색과 같은 규칙)
 import { useRef, useState } from "react";
-import { api, errText } from "../api";
+import { askStream } from "../api";
 import { go } from "../router";
 import { Icon, Spinner } from "./ui";
-import { Linkified, PaperDrawer } from "./Catalog";
+import { Linkified } from "./Catalog";
 
 export default function AiAssistant() {
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState([{ who: "ai", text: "안녕하세요. 찾는 데이터나 연구 주제를 물어보세요.\n예: 간암 임상 데이터 알려줘 / 대장암 관련 논문" }]);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
-  const [paper, setPaper] = useState(null);
   const box = useRef(null);
-  const send = async () => {
+  const send = () => {
     const t = q.trim();
     if (!t || busy) return;
     setQ(""); setBusy(true);
-    setMsgs((m) => [...m, { who: "me", text: t }]);
-    try {
-      const r = await api("/api/v2/ask", { method: "POST", body: { q: t }, quiet: true });
-      setMsgs((m) => [...m, { who: "ai", r, text: r.answer || (r.ai_error ? "AI 연결에 실패해 목록만 보여 드립니다." : "") }]);
-    } catch (e) {
-      setMsgs((m) => [...m, { who: "ai", text: errText(e) }]);
-    } finally {
-      setBusy(false);
-      setTimeout(() => box.current?.scrollTo(0, 1e6), 50);
-    }
+    setMsgs((m) => [...m, { who: "me", text: t }, { who: "ai", text: "", live: true }]);   // 마지막 말풍선에 답변이 한 글자씩 이어 붙음 (11/26)
+    const upd = (f) => setMsgs((m) => m.map((x, i) => (i === m.length - 1 ? f(x) : x)));
+    const scroll = () => setTimeout(() => box.current?.scrollTo(0, 1e6), 20);
+    askStream(t, {
+      meta: (r) => { upd((x) => ({ ...x, r })); scroll(); },
+      delta: (d) => { upd((x) => ({ ...x, text: x.text + d })); scroll(); },
+      done: () => { upd((x) => ({ ...x, live: false })); setBusy(false); scroll(); },
+      error: (e) => { upd((x) => ({ ...x, live: false, text: x.text || (x.r ? "AI 연결에 실패해 목록만 보여 드립니다." : e) })); setBusy(false); scroll(); },
+    });
   };
   return (
     <>
@@ -37,7 +35,8 @@ export default function AiAssistant() {
           <div className="cb" ref={box}>
             {msgs.map((m, i) => (
               <div key={i} className={`msg ${m.who === "me" ? "me" : ""}`}>
-                {m.r ? <Linkified text={m.text} datasets={m.r.datasets} papers={[...m.r.linked_papers, ...m.r.papers]} onPaper={setPaper} /> : m.text}
+                {m.r ? <Linkified text={m.text} datasets={m.r.datasets} papers={[...m.r.linked_papers, ...m.r.papers]} onPaper={(id) => go(`/paper/${encodeURIComponent(id)}`)} /> : m.text}
+                {m.live && (m.text ? <span className="type-caret" /> : <><Spinner ai /> 찾는 중…</>)}
                 {m.r?.datasets?.length > 0 && (
                   <div style={{ marginTop: 8 }}>
                     {m.r.datasets.slice(0, 4).map((d) => (
@@ -48,7 +47,6 @@ export default function AiAssistant() {
                 )}
               </div>
             ))}
-            {busy && <div className="msg"><Spinner ai /> 찾는 중…</div>}
           </div>
           <div className="ci">
             <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} placeholder="질문을 입력하세요" />
@@ -56,7 +54,6 @@ export default function AiAssistant() {
           </div>
         </div>
       )}
-      {paper && <PaperDrawer pmid={paper} onClose={() => setPaper(null)} />}
     </>
   );
 }

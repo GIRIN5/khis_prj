@@ -44,7 +44,7 @@ DELETE FROM srch.search_doc WHERE p_dataset_ids IS NULL OR dataset_id = ANY (p_d
 INSERT INTO srch.search_doc (offering_id, dataset_id, dataset_version_id, offering_cd, title, org_id, org_nm, provider_type_cd, category_cd, channel_cd,
   themes, keywords, description_txt, item_info_txt, table_names_txt, note_txt, period_start_yr, period_end_yr, period_txt, period_yrs,
   apply_channel_nm, apply_txt, difficulty_cd, irb_txt, cost_txt, table_cnt, paper_cnt, patient_txt, updated_raw, updated_norm, update_cycle_txt, same_data_cnt,
-  persons_num, records_num, lv2_txt, view_cnt, apply_cnt, embedding, embed_model_nm)
+  person_cnt, record_cnt, lv2_txt, view_cnt, apply_cnt, embedding, embed_model_nm)
 SELECT o.offering_id, d.dataset_id, v.dataset_version_id, o.offering_cd,
        srch.pick_txt(o.offering_id, v.dataset_version_id, 'DS_TITLE'),
        og.org_id, og.org_nm, o.provider_type_cd,
@@ -107,7 +107,7 @@ WITH w AS (SELECT field_cd, weight_num FROM srch.search_weight),
 toks AS (SELECT DISTINCT t FROM unnest(regexp_split_to_array(lower(trim(p_q)), '\s+')) t WHERE t <> ''),
 d AS (SELECT s.*,
         lower(s.title) f_title,
-        lower(coalesce(s.org_nm,'') || ' ' || coalesce((SELECT string_agg(n.name_nm, ' ') FROM cmm.org_name n WHERE n.org_id = s.org_id AND n.is_search), '')) f_org,
+        lower(coalesce(s.org_nm,'') || ' ' || coalesce((SELECT string_agg(n.org_nm, ' ') FROM cmm.org_name n WHERE n.org_id = s.org_id AND n.is_search), '')) f_org,
         lower(coalesce(array_to_string(s.keywords, ', '), '')) f_kw,
         lower(coalesce(s.description_txt, '') || ' ' || coalesce(s.item_info_txt, '')) f_desc,
         lower(concat_ws(' ', s.offering_cd, s.org_nm, s.title, s.provider_type_cd, array_to_string(s.keywords, ', '), s.period_txt, s.note_txt,

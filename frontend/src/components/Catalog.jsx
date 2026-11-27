@@ -104,8 +104,8 @@ export function ResearcherDrawer({ id, onClose }) {
 }
 
 /** 논문 출처 링크: PubMed(PMID) / KCI(논문 ID 'ART…') */
-const KCI_URL = (id) => `https://www.kci.go.kr/kciportal/ci/sereArticleSearch/ciSereArtiView.kci?sereArticleSearchBean.artiId=${id}`;
-const isKci = (p) => p.source === "KCI" || String(p.pmid || "").startsWith("ART");
+export const KCI_URL = (id) => `https://www.kci.go.kr/kciportal/ci/sereArticleSearch/ciSereArtiView.kci?sereArticleSearchBean.artiId=${id}`;
+export const isKci = (p) => p.source === "KCI" || String(p.pmid || "").startsWith("ART");
 function SourceLink({ p }) {
   return isKci(p)
     ? <a href={KCI_URL(p.pmid)} target="_blank" rel="noreferrer">KCI</a>
@@ -151,6 +151,7 @@ export function PaperCard({ p, onOpen, right }) {
   );
 }
 
+/** 관리자 화면(논문 연결 검수)에서만 씀 — 이용자 화면의 논문 상세는 /paper/{id} 화면 (11/26) */
 export function PaperDrawer({ pmid, onClose }) {
   const [a, setA] = useState(null);
   useEffect(() => { setA(null); api(`/api/v2/papers/${pmid}`).then(setA).catch(() => setA({ error: true })); }, [pmid]);
@@ -175,7 +176,7 @@ export function PaperDrawer({ pmid, onClose }) {
             )}
             <h4>초록</h4>
             <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.7, fontSize: 13.5 }}>{a.abstract || "초록 없음"}</div>
-            {(a.mesh || []).length > 0 && <><h4>MeSH</h4>{a.mesh.slice(0, 20).map((m) => <span key={m} className="tagchip">{m}</span>)}</>}
+            {(a.mesh || []).length > 0 && <><h4>MeSH</h4>{a.mesh.slice(0, 20).map((m) => <span key={m.descriptor || m} className="tagchip">{m.descriptor || m}</span>)}</>}
             <div className="row mt2">
               {isKci(a)
                 ? <a className="btn sm" href={KCI_URL(a.pmid)} target="_blank" rel="noreferrer"><Icon n="ext" />KCI에서 보기</a>

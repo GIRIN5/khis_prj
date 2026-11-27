@@ -10,11 +10,13 @@ import AiAssistant from "./components/AiAssistant";
 import Home from "./pages/Home";
 import Search from "./pages/Search";
 import DatasetDetail from "./pages/DatasetDetail";
+import PaperDetail from "./pages/PaperDetail";
 import Cohort from "./prototype/pages/Cohort";
 import Design from "./prototype/pages/Design";
 import Apply from "./prototype/pages/Apply";
 import AdminHome from "./prototype/admin/AdminHome";
 import DatasetAdmin from "./prototype/admin/DatasetAdmin";
+import OrgAdmin from "./prototype/admin/OrgAdmin";
 import AttributeAdmin from "./prototype/admin/AttributeAdmin";
 import PaperLinks from "./prototype/admin/PaperLinks";
 import Review from "./prototype/admin/Review";
@@ -42,6 +44,7 @@ const RESEARCHER = [
 const ADMIN = [
   ["/admin", "처리할 일", AdminHome],
   ["/admin/datasets", "데이터셋 관리", DatasetAdmin, true],
+  ["/admin/orgs", "기관 관리", OrgAdmin, true],
   ["/admin/attributes", "표준 항목 관리", AttributeAdmin, true],
   ["/admin/papers", "논문 연결 검수", PaperLinks, true],
   ["/admin/review", "신청·심의 관리", Review],
@@ -49,16 +52,30 @@ const ADMIN = [
   ["/admin/templates", "서식 관리", Templates],
   ["/admin/ops", "운영 현황", Ops],
 ];
-const OTHER = [["/home", "홈", Home], ["/dataset", "데이터셋 상세", DatasetDetail]];
+const OTHER = [["/home", "홈", Home], ["/dataset", "데이터셋 상세", DatasetDetail], ["/paper", "논문 상세", PaperDetail]];
 
 function pick(list, path) {
   return list.filter(([p]) => path === p || path.startsWith(p + "/")).sort((a, b) => b[0].length - a[0].length)[0];
 }
 
+// 로고: 데이터 층 + 기린 (11/25 확정)
+function LogoMark() {
+  return (
+    <svg viewBox="6 6.3 36 36" aria-hidden="true">
+      <path d="M23.4 9.5 a1.9 1.9 0 0 1 3.8 0 V11.8 a0.9 0.9 0 0 1 -0.9 0.9 H24.3 a0.9 0.9 0 0 1 -0.9 -0.9 Z" fill="#13161C" />
+      <rect x="27.9" y="11.1" width="7.6" height="4.6" rx="2.3" fill="#A7ABB2" transform="rotate(-20 31.7 13.4)" />
+      <rect x="12" y="13.5" width="15.9" height="6.5" rx="3.25" fill="#0F73E9" />
+      <rect x="20" y="21.4" width="9.4" height="4.8" rx="2.4" fill="#13161C" />
+      <rect x="21.6" y="27.4" width="9.9" height="4.8" rx="2.4" fill="#9A9DA3" />
+      <rect x="23.2" y="33.3" width="11" height="7.6" rx="2.4" fill="#B4B7BC" transform="translate(29 37) skewX(12) translate(-29 -37)" />
+    </svg>
+  );
+}
+
 function Logo() {
   return (
     <a className="logo-wrap" href="#/home">
-      <span className="logo-mark"><Icon n="hub" /></span>
+      <span className="logo-mark"><LogoMark /></span>
       <span><div className="logo-t">보건의료데이터 중개포털</div><div className="logo-s">HEALTH DATA BROKERAGE PORTAL</div></span>
     </a>
   );
@@ -71,7 +88,7 @@ function TopNav({ cur, admin }) {
   const svcOn = !admin && SERVICES_MENU.some(([p]) => p === cur[0]);
   return (
     <nav className="gnav">
-      <a href="#/search" className={is("/search") || (!admin && cur[0] === "/dataset") ? "on" : ""}>검색</a>
+      <a href="#/search" className={is("/search") || (!admin && (cur[0] === "/dataset" || cur[0] === "/paper")) ? "on" : ""}>검색</a>
       <SoonLink off={!on("datamap")} href="#/datamap" className={is("/datamap") ? "on" : ""}>데이터 맵</SoonLink>
       <div className="gnav-dd" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
         <a className={svcOn ? "on" : ""} onClick={() => setOpen(!open)}>포털 서비스 <span className="caret">▾</span></a>
@@ -104,7 +121,6 @@ function Footer() {
       <div className="f-brand">
         <b>보건의료데이터 중개포털</b>
         <div>HealthDCAT-KR 표준 메타데이터로 흩어진 보건의료데이터를 찾고, 연구 근거와 신청까지 잇는 포털{on("admin") ? " (프로토타입)" : ""}</div>
-        {on("cohort") && <div className="f-note">협력 병원 코호트 수치는 합성 데이터로 만든 예시입니다</div>}
       </div>
       <div className="f-cols">
         <div><div className="h">서비스</div><a href="#/search">데이터셋 검색</a><SoonLink off={!on("research")} href="#/search?tab=research">연구정보</SoonLink>
@@ -144,10 +160,11 @@ function Shell() {
   const aiTone = !ai ? "" : ai.down ? "bad" : !w?.endpoint_id ? "bad" : ai?.last_call?.ok === false ? "warn" : "ok";
   const aiText = !ai ? "AI 확인 중" : ai.down ? "백엔드 연결 안 됨" : !w?.endpoint_id ? "AI 키 없음" : w.model_name.split("/").pop();
   const cartCnt = cart.datasets.length + (cart.cohortQueryId ? 1 : 0);
-  const full = ["/home", "/search", "/dataset", "/datamap", "/about"].some((p) => route.path === p || route.path.startsWith(p + "/"));
+  const full = ["/home", "/search", "/dataset", "/paper", "/datamap", "/about"].some((p) => route.path === p || route.path.startsWith(p + "/"));
 
   return (
     <div className="app">
+      <div className="sheet">
       <header className="hdr no-print">
         <div className="hdr-in">
           <Logo />
@@ -176,7 +193,9 @@ function Shell() {
       </header>
       {full ? <Page route={route} /> : <main className={`content ${wide ? "wide" : ""}`}><Page route={route} /></main>}
       <Footer />
-      {!admin && on("ai_search") && <AiAssistant />}
+      </div>
+      {/* 대화형 AI 검색 화면에서는 같은 기능이 화면 자체라 떠 있는 도우미 버튼을 숨김 (입력창과 겹침, 11/26) */}
+      {!admin && on("ai_search") && !(route.path === "/search" && route.query.tab === "ai") && <AiAssistant />}
       {cartOpen && <CartPanel onClose={() => setCartOpen(false)} />}
       <Toasts />
     </div>

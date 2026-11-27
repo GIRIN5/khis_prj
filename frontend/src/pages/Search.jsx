@@ -1,9 +1,9 @@
 // 검색 결과 - 데이터셋 · 항목 · 연구정보(논문·연구자) · 대화형 AI
-import { useEffect, useMemo, useState } from "react";
-import { api, errText } from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, askStream, errText } from "../api";
 import { go } from "../router";
 import { Badge, Btn, Empty, Icon, Spinner } from "../components/ui";
-import { DatasetCard, fromV1, Linkified, PaperCard, PaperDrawer, ResearcherCard, ResearcherDrawer, YearBars, CHANNEL_KO } from "../components/Catalog";
+import { DatasetCard, fromV1, Linkified, PaperCard, ResearcherCard, ResearcherDrawer, CHANNEL_KO } from "../components/Catalog";
 import { SearchBox } from "./Home";
 import { on, TAB_FEATURE } from "../features";
 import { SoonPage } from "../components/Soon";
@@ -129,14 +129,13 @@ function ResearchResults({ q }) {
   const [rs, setRs] = useState(null);
   const [rsMore, setRsMore] = useState(6);
   const [page, setPage] = useState(0);
-  const [open, setOpen] = useState(null);
   const [who, setWho] = useState(null);
   useEffect(() => { setPage(0); setRsMore(6); setRs(null); if (q) api(`/api/v2/researchers?q=${encodeURIComponent(q)}&limit=30`, { quiet: true }).then(setRs).catch(() => setRs({ items: [], total: 0 })); }, [q]);
   useEffect(() => { setR(null); api(`/api/v2/papers?q=${encodeURIComponent(q)}&limit=20&offset=${page * 20}`).then(setR); }, [q, page]);
   return (
     <>
       <div className="res-head"><h2>{q ? <><em>"{q}"</em> 연구정보</> : "최근 논문"}</h2>
-        <span className="cnt">논문 <b>{r ? r.total.toLocaleString() : "…"}</b>편{rs && rs.total > 0 && <> · 연구자 <b>{rs.total.toLocaleString()}</b>명</>}</span>
+        <span className="cnt">논문 <b>{r ? r.total.toLocaleString() : "…"}</b>편{r && r.total_kci > 0 && <span className="muted"> (PubMed {r.total_pubmed.toLocaleString()} · KCI {r.total_kci.toLocaleString()})</span>}{rs && rs.total > 0 && <> · 연구자 <b>{rs.total.toLocaleString()}</b>명</>}</span>
         {r?.query_used && r.query_used !== q && <span className="mode">영문 검색어 "{r.query_used}"</span>}</div>
       {rs?.items?.length > 0 && (
         <div className="mb2">
@@ -148,8 +147,8 @@ function ResearchResults({ q }) {
       <div className="dlayout">
         <div className="card">
           <h3>논문</h3>
-          {!r ? <Empty><Spinner /> 검색 중…</Empty> : r.items.length ? r.items.map((p) => <PaperCard key={p.pmid} p={p} onOpen={setOpen} />)
-            : <Empty title="검색 결과가 없습니다">논문은 대부분 영문이라 한국어 검색어는 AI가 영어로 바꿔 찾습니다. AI 연결이 없으면 영어로 검색해 보세요.</Empty>}
+          {!r ? <Empty><Spinner /> 검색 중…</Empty> : r.items.length ? r.items.map((p) => <PaperCard key={p.pmid} p={p} onOpen={(id) => go(`/paper/${encodeURIComponent(id)}`)} />)
+            : <Empty title="검색 결과가 없습니다">PubMed는 한국어 검색어를 AI가 영어로 바꿔 찾고, KCI는 한국어 그대로 찾습니다. 낱말을 줄이거나 바꿔 검색해 보세요.</Empty>}
           {r && r.total > 20 && (
             <div className="row end mt"><Btn size="sm" disabled={!page} onClick={() => setPage(page - 1)}>이전</Btn>
               <span className="muted">{page + 1} / {Math.ceil(r.total / 20)}</span>
@@ -157,53 +156,83 @@ function ResearchResults({ q }) {
           )}
         </div>
         <div>
-          <div className="side-card"><h4>연도별 편수</h4>{r?.by_year?.length ? <YearBars rows={r.by_year} /> : <div className="muted">검색어를 넣으면 연도별 편수를 보여 줍니다</div>}</div>
           <div className="side-card"><h4>연구정보 범위</h4><div className="muted" style={{ fontSize: 12.5 }}>
-            논문 검색은 PubMed 최근 {r?.years || 5}년 논문이 대상입니다. '사용 데이터'가 붙은 논문은 포털 데이터셋을 실제 분석에 쓴 것으로 분류된 논문이며(PubMed·KCI), 데이터셋 상세에서도 볼 수 있습니다.</div></div>
+            논문 검색은 최근 5년 PubMed 논문과 KCI 의약학 논문이 대상이며, 두 출처를 번갈아 한 목록으로 보여 줍니다. '사용 데이터'가 붙은 논문은 포털 데이터셋을 실제 분석에 쓴 것으로 분류된 논문이며(PubMed·KCI), 데이터셋 상세에서도 볼 수 있습니다.</div></div>
         </div>
       </div>
-      {open && <PaperDrawer pmid={open} onClose={() => setOpen(null)} />}
       {who && <ResearcherDrawer id={who} onClose={() => setWho(null)} />}
     </>
   );
 }
 
+/** 대화형 AI 검색 — 채팅 모양 (11/26). 위 검색창으로 첫 질문 → 아래 입력창으로 이어서 질문.
+ *  대화는 이 화면에만 있고 저장하지 않음 (새로고침·새 검색이면 처음부터). 이어서 묻을 때 직전 3번까지의 문답을 서버에 함께 보냄 */
 function AiResults({ q }) {
-  const [r, setR] = useState(null);
-  const [err, setErr] = useState(null);
-  const [open, setOpen] = useState(null);
+  const [turns, setTurns] = useState([]);    // [{q, r: 근거 목록, a: 답변, st: streaming|done|error, err, ai}]
+  const [input, setInput] = useState("");
+  const stops = useRef([]);
+  const endRef = useRef(null);
+  const busy = turns.some((t) => t.st === "streaming" || t.st === "wait");
+  const ask = (text, prev) => {
+    const idx = prev.length;
+    const upd = (f) => setTurns((ts) => ts.map((t, i) => (i === idx ? f(t) : t)));
+    setTurns([...prev, { q: text, r: null, a: "", st: "wait" }]);
+    const history = prev.filter((t) => t.st === "done").slice(-3).map((t) => ({ q: t.q, a: t.a, terms: t.r?.terms }));
+    stops.current.push(askStream(text, {
+      meta: (m) => upd((t) => ({ ...t, r: m, st: "streaming" })),
+      delta: (d) => upd((t) => ({ ...t, a: t.a + d })),
+      done: (ai) => upd((t) => ({ ...t, ai, st: "done" })),
+      error: (e) => upd((t) => ({ ...t, err: e, st: "error" })),
+    }, history));
+    setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 60);
+  };
   useEffect(() => {
-    setR(null); setErr(null);
-    if (q) api("/api/v2/ask", { method: "POST", body: { q }, quiet: true }).then(setR).catch((e) => setErr(errText(e)));
+    stops.current.forEach((f) => f()); stops.current = [];
+    setTurns([]); setInput("");
+    if (q) ask(q, []);
+    return () => stops.current.forEach((f) => f());
   }, [q]);
+  const send = () => { const t = input.trim(); if (!t || busy) return; setInput(""); ask(t, turns); };
   if (!q) return <Empty title="무엇이든 물어보세요">예: 간암 임상 데이터 알려줘 · 대장암 관련 논문</Empty>;
-  if (err) return <Empty title="검색 실패">{err}</Empty>;
-  if (!r) return <Empty><Spinner ai /> 근거 데이터셋을 고르고 답변을 만드는 중…</Empty>;
-  const papers = [...r.linked_papers, ...r.papers];
+  return (
+    <div className="ai-chat">
+      {turns.map((t, i) => <AiTurn key={i} t={t} />)}
+      <div ref={endRef} />
+      <div className="ai-chat-input">
+        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && send()}
+          placeholder={busy ? "답변을 쓰는 중입니다…" : "이어서 질문하기 (예: 그중 2020년 이후 자료만 알려줘)"} disabled={busy} />
+        <button className="go" type="button" onClick={send} disabled={busy || !input.trim()} aria-label="보내기"><Icon n="send" /></button>
+      </div>
+      <div className="muted small center">대화는 이 화면에만 남고 저장되지 않습니다. 위 검색창에 새로 검색하면 새 대화가 시작됩니다.</div>
+    </div>
+  );
+}
+
+function AiTurn({ t }) {
+  const r = t.r;
+  const papers = r ? [...r.linked_papers, ...r.papers].filter((p, i, a) => a.findIndex((x) => x.pmid === p.pmid) === i) : [];   // 같은 논문 한 번만
+  const openPaper = (id) => go(`/paper/${encodeURIComponent(id)}`);
   return (
     <>
-      <div className="res-head"><h2><em>"{q}"</em></h2><Badge tone="ai">{r.intent === "paper" ? "논문 질문" : "데이터셋 질문"}</Badge>
-        <span className="mode">주제어: {r.terms}</span></div>
-      <div className="ai-ans">
-        <div className="h"><Icon n="sparkle" />AI 검색 도우미</div>
-        {r.answer ? <div className="body"><Linkified text={r.answer} datasets={r.datasets} papers={papers} onPaper={setOpen} /></div>
-          : <div className="body muted">{r.ai_error ? `AI 연결 실패 - 아래 근거 목록만 보여 드립니다. (${r.ai_error.slice(0, 120)})` : "답변 없음"}</div>}
-        <div className="foot">시스템이 먼저 고른 아래 데이터셋·논문만 근거로 답합니다. 밑줄 링크는 등록된 이름과 글자가 같을 때만 붙습니다.{r.ai && ` · ${r.ai.model_name.split("/").pop()} ${r.ai.latency_ms}ms`}</div>
-      </div>
-      <div className="dlayout">
-        <div>
-          <h3 className="mb">근거 데이터셋 {r.datasets.length}건</h3>
-          <div className="ds-list">{r.datasets.map((d) => <DatasetCard key={d.dataset_id} d={d} />)}</div>
-        </div>
-        <div>
-          <div className="side-card"><h4>관련 논문</h4>
-            {papers.length ? papers.slice(0, 8).map((p) => <PaperCard key={p.pmid + (p.dataset_title || "")} p={p} onOpen={setOpen} />)
-              : <div className="muted">이 데이터셋으로 연결된 논문이 아직 없습니다.</div>}
-            <a className="mt" style={{ display: "block" }} onClick={() => go(`/search?tab=research&q=${encodeURIComponent(r.terms)}`)}>연구정보에서 더 찾기 →</a>
-          </div>
+      <div className="ai-q"><div className="bubble">{t.q}</div></div>
+      <div className="ai-a">
+        <div className="who"><Icon n="sparkle" />AI 검색 도우미{r && <span className="muted small"> · {r.intent === "paper" ? "논문 질문" : "데이터셋 질문"} · 주제어: {r.terms}</span>}</div>
+        <div className="bubble">
+          {!r ? <div className="muted"><Spinner ai /> 근거 데이터셋을 고르는 중…</div>
+            : t.a ? <div className="body"><Linkified text={t.a} datasets={r.datasets} papers={papers} onPaper={openPaper} />{t.st === "streaming" && <span className="type-caret" />}</div>
+            : t.st === "error" ? <div className="muted">AI 연결 실패 - 아래 근거 목록만 보여 드립니다. ({(t.err || "").slice(0, 120)})</div>
+            : <div className="muted"><Spinner ai /> 답변을 쓰는 중…</div>}
+          {t.st === "error" && t.a && <div className="muted small">{t.err}</div>}
+          {r && r.datasets.length > 0 && <div className="ai-refs"><div className="rh">근거 데이터셋 {r.datasets.length}건</div>
+            <div className="ref-grid">{r.datasets.map((d) => (
+              <a key={d.dataset_id} className="ref-card" onClick={() => go(`/dataset/${d.dataset_id}`)}>
+                <b>{d.title}</b><span>{d.org_name}{d.temporal_start ? ` · ${d.temporal_start}~${d.temporal_end || ""}` : ""}</span></a>))}</div></div>}
+          {r && papers.length > 0 && <div className="ai-refs"><div className="rh">관련 논문</div>
+            <ul className="ref-papers">{papers.slice(0, 5).map((p) => <li key={p.pmid + (p.dataset_title || "")}><a onClick={() => openPaper(p.pmid)}>{p.title}</a><span className="muted small"> · {p.journal} {p.pub_year}</span></li>)}</ul>
+            <a className="small" onClick={() => go(`/search?tab=research&q=${encodeURIComponent(r.terms)}`)}>연구정보에서 더 찾기 →</a></div>}
+          {t.st === "done" && <div className="foot">시스템이 먼저 고른 데이터셋·논문만 근거로 답합니다. 밑줄 링크는 등록된 이름과 글자가 같을 때만 붙습니다.</div>}
         </div>
       </div>
-      {open && <PaperDrawer pmid={open} onClose={() => setOpen(null)} />}
     </>
   );
 }

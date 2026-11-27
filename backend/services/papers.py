@@ -58,6 +58,11 @@ def _authors(conn, pmids):
                                  FROM pmd.pm_author WHERE pmid = ANY(%s) AND coalesce(role,'저자')='저자' ORDER BY pmid, seq""",
                               (rest,)).fetchall():
             out.setdefault(r["pmid"], []).append({"name": r["nm"], "aff": r["aff"]})
+    kci = [x for x in pmids if x not in out and str(x).startswith("ART")]   # KCI 원본 저자 (게시 대상이 아닌 KCI 논문)
+    if kci and has_kci(conn):
+        for r in conn.execute("SELECT article_id pmid, name nm, affiliation aff FROM kci.kci_author WHERE article_id = ANY(%s) ORDER BY 1, seq",
+                              (kci,)).fetchall():
+            out.setdefault(r["pmid"], []).append({"name": r["nm"], "aff": r["aff"]})
     return out
 
 
@@ -98,24 +103,84 @@ def decorate(conn, rows, abstract_len=320):
     return rows
 
 
-def search(conn, q, years=None, limit=20, offset=0, translate=True):
-    """최근 N년 논문 전문검색. 반환: {items, total, query_used, mode, by_year}"""
-    if not has_pmd(conn):
-        return {"items": [], "total": 0, "query_used": q, "mode": "PubMed DB 없음 (batch.papers.pubmed_fetch 로 적재)", "by_year": []}
-    qe, how = english_terms(conn, q) if translate else (q, "원문")
-    p = {"q": qe, "y": year_from(years), "lim": limit, "off": offset}
+def has_kci(conn):
+    return bool(conn.execute("SELECT to_regclass('kci.kci_article') IS NOT NULL ok").fetchone()["ok"])
+
+
+def _kci_terms(q):
+    """KCI 검색어: 띄어쓰기로 나눈 낱말 (따옴표·기호 제거). 한국어는 번역하지 않고 그대로 찾음"""
+    return [t for t in re.split(r"\s+", re.sub(r"[\"'()\[\]{}<>,;:!?]", " ", q or "")) if t][:8]
+
+
+def _kci_search(conn, q, y, lim):
+    """KCI 의약학 논문(kci.kci_article, is_med) — 낱말이 모두 제목·초록(국문·영문) 어딘가에 있는 논문. 제목에 있으면 점수를 더 줌"""
+    terms = _kci_terms(q)
+    p = {"y": y, "lim": lim}
+    where, score = ["a.is_med", "a.pub_year >= %(y)s"], []
+    for i, t in enumerate(terms):
+        p[f"t{i}"] = f"%{t}%"
+        k = f"%(t{i})s"
+        where.append(f"(a.title ILIKE {k} OR a.title_en ILIKE {k} OR a.abstract ILIKE {k} OR a.abstract_en ILIKE {k})")
+        score.append(f"(CASE WHEN a.title ILIKE {k} THEN 3 WHEN a.title_en ILIKE {k} THEN 2 ELSE 1 END)")
+    w = " AND ".join(where)
+    order = (" + ".join(score) + " DESC, " if score else "") + "a.pub_year DESC, a.article_id DESC"
+    total = conn.execute(f"SELECT count(*) n FROM kci.kci_article a WHERE {w}", p).fetchone()["n"]
+    rows = conn.execute(f"""SELECT a.article_id pmid, 'KCI' source, a.title, a.title_en, a.abstract, a.journal_name journal, a.pub_year,
+                                   NULL pub_date, a.doi, ARRAY[]::text[] pub_types
+                            FROM kci.kci_article a WHERE {w} ORDER BY {order} LIMIT %(lim)s""", p).fetchall()
+    return total, rows
+
+
+def _pubmed_search(conn, qe, y, lim):
+    p = {"q": qe, "y": y, "lim": lim}
     where = "WHERE a.pub_year >= %(y)s AND coalesce(a.retracted,false)=false"
     if qe.strip():
         where += " AND to_tsvector('simple', coalesce(a.title,'') || ' ' || coalesce(a.abstract,'')) @@ websearch_to_tsquery('simple', %(q)s)"
     total = conn.execute(f"SELECT count(*) n FROM pmd.pm_article a {where}", p).fetchone()["n"]
     order = ("ts_rank(to_tsvector('simple', coalesce(a.title,'') || ' ' || coalesce(a.abstract,'')), websearch_to_tsquery('simple', %(q)s)) DESC,"
              if qe.strip() else "") + " a.pub_date DESC NULLS LAST"
-    rows = conn.execute(f"""SELECT a.pmid, a.title, a.abstract, a.journal_iso journal, a.pub_year, a.pub_date, a.doi, a.pub_types
-                            FROM pmd.pm_article a {where} ORDER BY {order} LIMIT %(lim)s OFFSET %(off)s""", p).fetchall()
-    by_year = conn.execute(f"SELECT a.pub_year y, count(*) n FROM pmd.pm_article a {where} GROUP BY 1 ORDER BY 1", p).fetchall() \
-        if qe.strip() else []
-    return {"items": decorate(conn, rows), "total": total, "query_used": qe, "mode": f"전문검색 · 최근 {years or YEARS}년 · {how}",
-            "by_year": by_year}
+    rows = conn.execute(f"""SELECT a.pmid, 'PUBMED' source, a.title, a.abstract, a.journal_iso journal, a.pub_year, a.pub_date, a.doi, a.pub_types
+                            FROM pmd.pm_article a {where} ORDER BY {order} LIMIT %(lim)s""", p).fetchall()
+    return total, rows
+
+
+def search(conn, q, years=None, limit=20, offset=0, translate=True):
+    """최근 N년 논문 검색 — PubMed(영어로 바꿔 전문검색) + KCI(한국어 그대로) 를 한 목록으로 (11/26).
+    두 출처의 관련도 점수는 기준이 달라 섞어 정렬하지 않고, 각자 관련도 순서를 지킨 채 1:1 로 번갈아 놓음 (한쪽이 끝나면 나머지 쪽만).
+    반환: {items, total, total_pubmed, total_kci, query_used, mode}  (연도별 편수 by_year 는 11/26 제외)"""
+    q = (q or "").strip()
+    y, need = year_from(years), offset + limit
+    pm_ok, kci_ok = has_pmd(conn), has_kci(conn)
+    if not (pm_ok or kci_ok):
+        return {"items": [], "total": 0, "total_pubmed": 0, "total_kci": 0, "query_used": q,
+                "mode": "논문 DB 없음 (batch.papers 로 적재)"}
+    qe, how = (english_terms(conn, q) if translate else (q, "원문")) if pm_ok else (q, "")
+    tp, rp = _pubmed_search(conn, qe, y, need) if pm_ok else (0, [])
+    tk, rk = _kci_search(conn, q, y, need) if kci_ok else (0, [])
+    merged, i, j = [], 0, 0
+    while len(merged) < need and (i < len(rp) or j < len(rk)):
+        if i < len(rp):
+            merged.append(rp[i]); i += 1
+        if j < len(rk) and len(merged) < need:
+            merged.append(rk[j]); j += 1
+    src = " + ".join(x for x, ok in (("PubMed " + how, pm_ok), ("KCI 한국어 원문", kci_ok)) if ok)
+    return {"items": decorate(conn, merged[offset:need]), "total": tp + tk, "total_pubmed": tp, "total_kci": tk, "query_used": qe,
+            "mode": f"최근 {years or YEARS}년 · {src}"}
+
+
+def _kci_detail(conn, art):
+    """포털 게시 대상(rsch.document)에 아직 없는 KCI 논문 — KCI 원본(kci.kci_article)에서 바로 보여 줌"""
+    a = conn.execute("""SELECT article_id pmid, 'KCI' source, title, title_en, abstract, journal_name journal, journal_name journal_iso,
+                               pub_year, NULL pub_date, doi, NULL pmcid, ARRAY[]::text[] pub_types, volume, issue,
+                               nullif(concat_ws('-', fpage, lpage), '') pages, url
+                        FROM kci.kci_article WHERE article_id=%s""", (art,)).fetchone()
+    if not a:
+        return None
+    a["authors"] = conn.execute("""SELECT seq, name, ARRAY[affiliation] affiliations, NULL orcid, NULL is_kr
+                                   FROM kci.kci_author WHERE article_id=%s ORDER BY seq""", (art,)).fetchall()
+    a["mesh"], a["keywords"] = [], []
+    a["datasets"] = _linked(conn, [art]).get(art, [])
+    return a
 
 
 def detail(conn, pmid):
@@ -124,6 +189,8 @@ def detail(conn, pmid):
         a = conn.execute("""SELECT source_key pmid, source_cd source, title, title_en, abstract_txt abstract, venue_nm journal, venue_nm journal_iso,
                                    pub_yr pub_year, pub_dt pub_date, doi, NULL pmcid, pub_types FROM rsch.document
                             WHERE source_key=%s ORDER BY (source_cd='PUBMED') DESC LIMIT 1""", (pmid,)).fetchone()
+        if not a and str(pmid).startswith("ART") and has_kci(conn):
+            return _kci_detail(conn, pmid)
         if not a:
             return None
         a["pub_types"] = a["pub_types"] or []
@@ -134,12 +201,14 @@ def detail(conn, pmid):
         a["datasets"] = _linked(conn, [pmid]).get(pmid, [])
         return a
     a = conn.execute("""SELECT pmid, 'PUBMED' source, title, abstract, journal, journal_iso, pub_year, pub_date, doi, pmcid, pub_types, languages, volume,
-                               issue, pages, coi FROM pmd.pm_article WHERE pmid=%s""", (pmid,)).fetchone()
+                               issue, pages, coi, copyright FROM pmd.pm_article WHERE pmid=%s""", (pmid,)).fetchone()
     if not a:
         return None
-    a["authors"] = conn.execute("""SELECT seq, coalesce(fore_name||' '||last_name, collective) name, affiliations, orcid, is_kr
+    a["authors"] = conn.execute("""SELECT seq, coalesce(fore_name||' '||last_name, collective) name, affiliations, orcid, is_kr, equal_contrib
                                    FROM pmd.pm_author WHERE pmid=%s AND coalesce(role,'저자')='저자' ORDER BY seq""", (pmid,)).fetchall()
-    a["mesh"] = [r["descriptor"] for r in conn.execute("SELECT descriptor FROM pmd.pm_mesh WHERE pmid=%s ORDER BY seq", (pmid,))]
+    # MeSH: 주제어 + 세부 주제(qualifier) + 핵심 주제(major) — PubMed 화면처럼 가나다(ABC)순 (11/26)
+    a["mesh"] = conn.execute("""SELECT descriptor, coalesce(qualifiers, '{}') qualifiers, coalesce(major, false) major FROM pmd.pm_mesh
+                                WHERE pmid=%s AND mesh_type='주제어' ORDER BY lower(descriptor)""", (pmid,)).fetchall()
     a["keywords"] = [r["keyword"] for r in conn.execute("SELECT keyword FROM pmd.pm_keyword WHERE pmid=%s ORDER BY seq", (pmid,))]
     a["datasets"] = _linked(conn, [pmid]).get(pmid, [])
     return a

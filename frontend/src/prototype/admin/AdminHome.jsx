@@ -26,6 +26,7 @@ export default function AdminHome() {
         <div className="kpi"><div className="k">적용 대기 (승인됨)</div><div className="v">{wait("승인").length}</div></div>
         <div className="kpi"><div className="k">논문 연결 검수 전</div><div className="v">{q.papers.reduce((a, p) => a + Number(p.waiting), 0)}</div><div className="s">자동 분류로 공개 중 · 담당자 확인 전</div></div>
         <div className="kpi"><div className="k">심사 중 신청</div><div className="v">{newApps.length}</div></div>
+        {q.orgs_pending != null && <div className="kpi click" onClick={() => go("/admin/orgs")}><div className="k">미확정 기관</div><div className="v" style={q.orgs_pending ? { color: "var(--warn, #b7791f)" } : {}}>{q.orgs_pending}</div><div className="s">처음 보는 기관명 · 확인하면 다음부터 자동 연결</div></div>}
         <div className="kpi"><div className="k">검색 갱신 보류</div><div className="v" style={q.search_holds.length ? { color: "var(--bad)" } : {}}>{q.search_holds.length}</div><div className="s">검색 시험 실패 · 화면은 이전 그대로</div></div>
       </div>
       {q.search_holds.length > 0 && <SearchHolds holds={q.search_holds} onDone={reload} />}

@@ -41,7 +41,7 @@ export default function AttributeAdmin() {
       ))}
       <Card title="변경 이력">
         {d.history.length ? <table><tbody>{d.history.map((h) => <tr key={h.hist_id}><td className="nowrap">{dt(h.changed_at)}</td><td>{h.action}</td>
-          <td className="muted small">{JSON.stringify(h.after_val).slice(0, 160)}</td></tr>)}</tbody></table> : <Empty>변경 이력이 없습니다</Empty>}
+          <td className="muted small">{JSON.stringify(h.after_json).slice(0, 160)}</td></tr>)}</tbody></table> : <Empty>변경 이력이 없습니다</Empty>}
       </Card>
       {edit && <Editor a={edit} sets={d.code_sets} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} />}
     </>

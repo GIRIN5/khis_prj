@@ -60,7 +60,7 @@ CARD_SQL = """
   SELECT s.offering_id, s.offering_cd, s.dataset_id, d.dataset_cd, s.offering_cd dataset_code, s.category_cd category,
          d.dataset_type_cd dataset_type, d.dataset_kind_cd dataset_kind, o.access_type_cd, o.access_url, d.lifecycle_cd lifecycle,
          s.title, s.org_nm publisher, s.org_nm org_name, array_to_string(s.keywords, ', ') keywords, s.description_txt description,
-         s.period_start_yr temporal_start, s.period_end_yr temporal_end, s.period_txt, s.persons_num persons, s.records_num records,
+         s.period_start_yr temporal_start, s.period_end_yr temporal_end, s.period_txt, s.person_cnt persons, s.record_cnt records,
          s.themes, s.channel_cd channel, s.provider_type_cd provider_type, s.same_data_cnt, s.patient_txt,
          v.version_no version_seq, v.dataset_version_id, v.valid_from_at valid_from, coalesce(v.updated_at, v.created_at) updated_at,
          s.view_cnt, s.apply_cnt, coalesce(s.table_cnt, (SELECT count(*) FROM meta.data_table t WHERE t.dataset_version_id=v.dataset_version_id)) table_cnt,
