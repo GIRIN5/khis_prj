@@ -100,6 +100,7 @@ def main():
     ap.add_argument("--new", type=int, default=100, help="적용 시범: 우리만 찾은 '검토' 논문 무작위 건수")
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--all", action="store_true", help="'검토' 전체를 판정 (중간 저장 · 이어서 실행)")
+    ap.add_argument("--redo", action="store_true", help="--all 과 함께: 이미 판정한 것도 처음부터 다시 (예전 결과는 ai_judge_<set>_이전_YYMMDD.json 으로 보관, 12/4)")
     ap.add_argument("--timeout", type=float, default=180, help="AI 호출 1건 최대 대기(초). 기본 180")
     ap.add_argument("--max-tokens", type=int, default=4000,
                     help="AI 답변 최대 길이(토큰). 추론형 모델은 '생각'에도 토큰을 쓰므로 업무 모델 기본값(700)보다 크게. 기본 4000")
@@ -156,7 +157,7 @@ def main():
     T.log(f"  → 이번 실행에 쓸 연결: {', '.join(sorted(alive))}")
     arts = json.loads((T.CACHE / "articles.json").read_text(encoding="utf-8"))
     db_ab = {r["k"]: (r["t"], r["ab"]) for r in conn.execute(
-        "SELECT source_key k, coalesce(title,'') t, coalesce(abstract_txt,'') ab FROM rsch.publication WHERE source_cd='PUBMED'")}
+        "SELECT source_key k, coalesce(title,'') t, coalesce(abstract_txt,'') ab FROM rsch.document WHERE source_cd='PUBMED'")}   # 12/4 v0.3 테이블
     # 데이터 설명: 검색식에 묶인 제공 전체(연도판은 하나로) + 메타데이터의 키워드·설명 + 검색식 규칙의 공식 이름·약어
     import re as _re
     doc = {}
@@ -198,7 +199,17 @@ def main():
     todo = chk + new
     ck = T.CACHE / f"ai_judge_{a.set}.json"
     if a.all:
-        saved = json.loads(ck.read_text(encoding="utf-8")) if ck.exists() else {}
+        with psycopg.connect(config.portal_dsn()) as _c:
+            saved = T.ai_cache(_c, a.set)         # 파일이 없으면 DB 의 AI 판정으로 복원 — 이미 판정한 것은 다시 안 부름 (12/4)
+        if a.redo:                                # 처음부터 다시: 예전 결과는 따로 보관 (같은 날 다시 돌리면 덮지 않음)
+            bk = T.CACHE / f"ai_judge_{a.set}_이전_{date.today():%y%m%d}.json"
+            if not bk.exists():
+                bk.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+            if not (T.CACHE / f".redo_{a.set}_{date.today():%y%m%d}").exists():
+                saved = {}
+                ck.write_text("{}", encoding="utf-8")
+                (T.CACHE / f".redo_{a.set}_{date.today():%y%m%d}").write_text("", encoding="utf-8")
+            T.log(f"다시 판정: 예전 결과 {bk.name} 보관 — 오늘 이미 시작했으면 이어서 함")
         res = {tuple(k.split("|", 1)): tuple(v) for k, v in saved.items()}
         todo = [r for r in rows if (r[0], str(r[1])) not in res or res[(r[0], str(r[1]))][0] == "오류"]
         T.log(f"전체 판정: 검토 {len(rows):,}건 중 이미 판정 {len(rows) - len(todo):,}건 · 이번에 {len(todo):,}건 (예상 {len(todo) * 3.5 / 60:.0f}분 안팎)")

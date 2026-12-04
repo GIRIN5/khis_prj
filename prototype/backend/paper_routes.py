@@ -26,7 +26,9 @@ def _ai_fail(e):
 
 
 @router.get("/papers")
-def papers(q: str = "", years: int | None = None, limit: int = 20, offset: int = 0, conn=Depends(_db)):
+def papers(q: str = "", years: int | None = None, limit: int = 20, offset: int = 0, linked: bool = False, conn=Depends(_db)):
+    if linked:      # 연구정보 탭 (12/1): 포털 데이터로 연구했다고 판정된 논문만
+        return P.search_linked(conn, q, min(limit, 50), offset)
     return P.search(conn, q, years, min(limit, 50), offset)
 
 
@@ -56,7 +58,7 @@ def link_view(dataset_id: int, verdict: str = "", approval: str = "", conn=Depen
         cond += " AND coalesce(dp.approval_cd,'대기')=%(a)s"
         p["a"] = approval
     rows = conn.execute(f"""SELECT dp.dataset_id, pb.source_key pmid, dp.verdict_cd verdict,
-                                   concat_ws(' — ', dp.judge_reason_txt, dp.evidence_txt) reason, pb.summary_ko,
+                                   concat_ws(' — ', dp.judge_reason_txt, dp.evidence_txt) reason, pb.oneline_ko ai_summary,
                                    concat_ws(' ', dp.judged_by_cd, '(' || dp.judge_model_nm || ')') reviewer, dp.judged_at reviewed_at,
                                    dp.judged_by_cd, dp.link_level_cd, dp.approval_cd approval, dp.approved_by, dp.approved_at, dp.found_at,
                                    pb.title, pb.venue_nm journal, pb.pub_yr pub_year, left(pb.abstract_txt, 600) abstract

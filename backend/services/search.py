@@ -64,7 +64,10 @@ CARD_SQL = """
          s.themes, s.channel_cd channel, s.provider_type_cd provider_type, s.same_data_cnt, s.patient_txt,
          v.version_no version_seq, v.dataset_version_id, v.valid_from_at valid_from, coalesce(v.updated_at, v.created_at) updated_at,
          s.view_cnt, s.apply_cnt, coalesce(s.table_cnt, (SELECT count(*) FROM meta.data_table t WHERE t.dataset_version_id=v.dataset_version_id)) table_cnt,
-         s.paper_cnt, c.title catalog_title, s.updated_norm, s.updated_raw
+         s.paper_cnt, c.title catalog_title, s.updated_norm, s.updated_raw, d.created_at issued_at,
+         (SELECT count(DISTINCT dp.document_id) FROM rsch.dataset_document dp JOIN rsch.document p USING (document_id)
+           WHERE dp.dataset_id = s.dataset_id AND dp.verdict_cd = '확인' AND coalesce(dp.approval_cd, '') <> '반려' AND NOT p.is_retracted
+             AND (dp.approval_cd = '승인' OR dp.judged_by_cd = '의정원')) paper_reviewed_cnt   -- 검수된 논문 수 (12/3: 홈 숫자와 같은 기준)
   FROM srch.search_doc s JOIN meta.offering o USING (offering_id) JOIN meta.dataset d ON d.dataset_id = s.dataset_id
   JOIN meta.dataset_version v ON v.dataset_version_id = s.dataset_version_id
   LEFT JOIN meta.catalog c ON c.catalog_id = o.catalog_id
@@ -197,10 +200,9 @@ def search(conn, q="", category=None, topic=None, org=None, year_from=None, year
         return "".join(ch for ch in (r.get("updated_norm") or "") if ch.isdigit()).ljust(8, "0")
     items.sort(key=lambda r: (r["title"] or "", r["offering_cd"]))
     items.sort(key=newest, reverse=True)
-    items.sort(key={"recent": lambda r: 0, "name": lambda r: r["title"] or "",
-                    "views": lambda r: -(r["view_cnt"] or 0), "papers": lambda r: -(r["paper_cnt"] or 0)}.get(sort, lambda r: -r["score"]))
-    if sort == "name":
-        items.sort(key=lambda r: (r["title"] or "", r["offering_cd"]))
+    # 최신 = 포털 등록일(카탈로그 레코드 최초 발행일, 신규 배지와 같은 기준 — 12/3). 같으면 위 순서(갱신일 → 가나다)
+    items.sort(key={"latest": lambda r: -(r["issued_at"].timestamp() if r.get("issued_at") else 0),
+                    "views": lambda r: -(r["view_cnt"] or 0)}.get(sort, lambda r: -r["score"]))
     return {"items": items[:limit], "total": len(items), "facets": facets, "mode": mode, "relax": relax}
 
 

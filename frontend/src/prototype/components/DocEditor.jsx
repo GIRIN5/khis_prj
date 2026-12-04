@@ -227,7 +227,7 @@ export default function DocEditor({ applId, docType, readOnly, onChanged }) {
                             <div key={extKey(r) + (r.dataset_title || "")} className="ref-item">
                               <div style={{ flex: 1 }}><div className="tt">{r.title}</div>
                                 <div className="muted">{[r.journal || r.doc_type, r.pub_year, r.dataset_title && `데이터: ${r.dataset_title}`].filter(Boolean).join(" · ")}</div>
-                                {r.summary_ko && <div className="muted small">{r.summary_ko}</div>}</div>
+                                {r.ai_summary && <div className="muted small"><span className="ai-tag">AI 요약</span>{r.ai_summary}</div>}</div>
                               {r.pmid && <SourceBtn url={`https://pubmed.ncbi.nlm.nih.gov/${r.pmid}/`} label="PubMed" />}
                               {isCited(r) ? <Badge tone="ok">인용 중</Badge> : <Btn size="sm" kind="ghost" icon="plus" onClick={() => cite(r)}>인용</Btn>}
                             </div>

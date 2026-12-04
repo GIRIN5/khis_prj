@@ -2,13 +2,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, askStream, errText } from "../api";
 import { go } from "../router";
+
+const kept = { get: (k) => { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } },
+  set: (k, v) => { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 환경 무시 */ } },
+  del: (k) => { try { sessionStorage.removeItem(k); } catch { /* 무시 */ } } };
 import { Badge, Btn, Empty, Icon, Spinner } from "../components/ui";
-import { DatasetCard, fromV1, Linkified, PaperCard, ResearcherCard, ResearcherDrawer, CHANNEL_KO } from "../components/Catalog";
+import { DatasetCard, DatasetTable, fromV1, Linkified, PaperCard, ResearcherCard, ResearcherDrawer, openPaperUrl } from "../components/Catalog";
 import { SearchBox } from "./Home";
 import { on, TAB_FEATURE } from "../features";
 import { SoonPage } from "../components/Soon";
 
-const SORTS = [["relevance", "관련도순"], ["recent", "최신 업데이트순"], ["views", "조회수순"], ["papers", "활용 논문순"], ["name", "이름순"]];
+const SORTS = [["relevance", "정확도순"], ["views", "조회수순"], ["latest", "최신순"]];
 const ACCESS_KO = { 포털신청: "이 포털에서 신청", 링크연결: "제공기관에서 신청" };
 
 export default function Search({ route }) {
@@ -34,30 +38,42 @@ export default function Search({ route }) {
 function DatasetResults({ q, query }) {
   // 검색 API v1 (API-01 검색 · API-03 주제 바로가기) — 정렬·필터·페이지는 API가 계산, 화면은 받은 대로 보여 줌 (11/24)
   const init = (k) => (query[k] ? [query[k]] : []);
-  const [f, setF] = useState({ category: init("category"), topic: init("topic"), org: init("org"), apply_type: [], channel: [], yf: "", yt: "" });
-  const [sort, setSort] = useState(query.sort || "relevance");
-  const [view, setView] = useState("list");
+  const K = "ds:" + location.hash;                  // 상세에 갔다가 뒤로 오면 필터 · 정렬 · 불러온 목록 그대로
+  const saved = useMemo(() => kept.get(K), [K]);
+  const [f, setF] = useState(saved?.f || { category: init("category"), topic: init("topic"), org: init("org"), apply_type: [], yf: "", yt: "" });
+  const [sort, setSort] = useState(saved?.sort || ({ recent: "latest", name: "relevance", papers: "relevance" }[query.sort] || query.sort || "relevance"));
+  const [view, setView] = useState(saved?.view || "list");
   const [r, setR] = useState(null);
   const [items, setItems] = useState([]);
   const [page, setPage] = useState(1);
+  const first = useRef(true);
   const [busy, setBusy] = useState(false);
   const params = useMemo(() => {
     const p = new URLSearchParams({ q, sort, size: 20 });
-    ["category", "topic", "org", "apply_type", "channel"].forEach((k) => f[k].length && p.set(k, f[k].join(",")));
+    ["category", "topic", "org", "apply_type"].forEach((k) => f[k].length && p.set(k, f[k].join(",")));
     if (f.yf.length === 4) p.set("year_from", f.yf);
     if (f.yt.length === 4) p.set("year_to", f.yt);
     return p.toString();
   }, [q, sort, f]);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
+    if (first.current && saved?.params === params && saved.r && !saved.r.error) {
+      first.current = false; setR(saved.r); setItems(saved.items); setPage(saved.page); return;
+    }
+    first.current = false;
     setR(null); setItems([]); setPage(1);
-    api(`/api/v1/datasets/search?${params}&page=1`).then((x) => { setR(x); setItems(x.items.map(fromV1)); }).catch(() => setR({ total: 0, items: [], facets: {} }));
-  }, [params]);
+    api(`/api/web/datasets/search?${params}&page=1`, { quiet: true }).then((x) => { setR(x); setItems(x.items.map(fromV1)); })
+      .catch(() => setR({ total: 0, items: [], facets: {}, error: true }));   // 요청 실패 = 오류 화면(E-04). 정상 응답 0건과 구분 (12/1)
+  }, [params, retry]);
+  useEffect(() => { if (r && !r.error) kept.set(K, { f, sort, view, params, r, items, page }); }, [K, f, sort, view, params, r, items, page]);
   const more = () => {
     setBusy(true);
-    api(`/api/v1/datasets/search?${params}&page=${page + 1}`).then((x) => { setItems([...items, ...x.items.map(fromV1)]); setPage(page + 1); }).finally(() => setBusy(false));
+    api(`/api/web/datasets/search?${params}&page=${page + 1}`).then((x) => { setItems([...items, ...x.items.map(fromV1)]); setPage(page + 1); }).finally(() => setBusy(false));
   };
   const tog = (k, v) => setF((x) => ({ ...x, [k]: x[k].includes(v) ? x[k].filter((y) => y !== v) : [...x[k], v] }));
-  const group = (k, title, label = (v) => v, fk = k) => (r?.facets?.[fk]?.length ? (
+  // 값이 하나뿐이고 그게 전체 건수와 같으면(예: '제공기관에서 신청 355') 고를 의미가 없으므로 숨김 (11/30)
+  const useless = (fk, k) => { const a = r?.facets?.[fk] || []; return a.length === 1 && a[0].count === r.total && !f[k].length; };
+  const group = (k, title, label = (v) => v, fk = k) => (r?.facets?.[fk]?.length && !useless(fk, k) ? (
     <div className="fgroup"><div className="ft">{title}</div>
       {r.facets[fk].map(({ value: v, count: n }) => (
         <label key={v} className="fopt" style={n === 0 && !f[k].includes(v) ? { opacity: 0.45 } : undefined}><input type="checkbox" checked={f[k].includes(v)} onChange={() => tog(k, v)} />{label(v)}<span className="n">{n}</span></label>
@@ -70,16 +86,15 @@ function DatasetResults({ q, query }) {
         <span className="cnt">총 <b>{r ? r.total : "…"}</b>건</span>
         <span className="spacer" />
         <select value={sort} onChange={(e) => setSort(e.target.value)}>{SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-        <Btn size="sm" kind={view === "list" ? "navy" : ""} icon="list" onClick={() => setView("list")} />
-        <Btn size="sm" kind={view === "grid" ? "navy" : ""} icon="grid" onClick={() => setView("grid")} />
+        <Btn size="sm" kind={view === "list" ? "navy" : ""} icon="list" title="카드형" onClick={() => setView("list")} />
+        <Btn size="sm" kind={view === "table" ? "navy" : ""} icon="table" title="표형" onClick={() => setView("table")} />
       </div>
       {r?.relaxed && <div className="relax-note">{r.relaxed.message}</div>}
       <div className="res-layout">
         <aside className="facets">
-          <div className="fh">필터<a onClick={() => setF({ category: [], topic: [], org: [], apply_type: [], channel: [], yf: "", yt: "" })}>초기화</a></div>
-          {group("category", "구분 (상위 분류)")}
+          <div className="fh">필터<a onClick={() => setF({ category: [], topic: [], org: [], apply_type: [], yf: "", yt: "" })}>초기화</a></div>
+          {group("category", "데이터 유형")}
           {group("apply_type", "신청 방식", (v) => ACCESS_KO[v] || v)}
-          {group("channel", "제공 창구", (v) => CHANNEL_KO[v] || v)}
           {group("topic", "주제")}
           {group("org", "데이터 제공 기관", undefined, "organization")}
           <div className="fgroup"><div className="ft">수집 기간</div>
@@ -88,8 +103,12 @@ function DatasetResults({ q, query }) {
           </div>
         </aside>
         <div>
-          {!r ? <Empty><Spinner /> 검색 중…</Empty> : items.length ? (<>
-            <div className={`ds-list ${view === "grid" ? "grid" : ""}`}>{items.map((d) => <DatasetCard key={d.offering_id || d.dataset_id} d={d} />)}</div>
+          {!r ? <Empty><Spinner /> 검색 중…</Empty> : r.error ? (
+            <Empty title="검색 결과를 불러오지 못했습니다">일시적인 문제일 수 있습니다. 잠시 후 다시 시도해 주세요.
+              <div className="row center mt"><Btn size="sm" icon="refresh" onClick={() => setRetry((n) => n + 1)}>다시 시도</Btn></div></Empty>
+          ) : items.length ? (<>
+            {view === "table" ? <DatasetTable items={items} />
+              : <div className="ds-list">{items.map((d) => <DatasetCard key={d.offering_id || d.dataset_id} d={d} />)}</div>}
             {r.total > items.length && <div className="row center mt"><Btn disabled={busy} onClick={more}>{busy ? "불러오는 중…" : `더 보기 (${items.length} / ${r.total})`}</Btn></div>}
           </>) : <Empty title="조건에 맞는 데이터셋이 없습니다">검색어를 줄이거나 필터를 해제해 보세요. 항목(컬럼) 이름이라면 '항목 검색' 탭을, 논문·연구자라면 '연구정보' 탭을 써 보세요.</Empty>}
         </div>
@@ -130,25 +149,19 @@ function ResearchResults({ q }) {
   const [rsMore, setRsMore] = useState(6);
   const [page, setPage] = useState(0);
   const [who, setWho] = useState(null);
-  useEffect(() => { setPage(0); setRsMore(6); setRs(null); if (q) api(`/api/v2/researchers?q=${encodeURIComponent(q)}&limit=30`, { quiet: true }).then(setRs).catch(() => setRs({ items: [], total: 0 })); }, [q]);
-  useEffect(() => { setR(null); api(`/api/v2/papers?q=${encodeURIComponent(q)}&limit=20&offset=${page * 20}`).then(setR); }, [q, page]);
+  useEffect(() => { setPage(0); }, [q]);   // 연구자 목록은 뺌 (11/30) — 화면의 주인공은 데이터셋, 논문은 그 근거
+  // 12/1: 이 포털 데이터로 연구했다고 판정된 논문만(linked=1)
+  useEffect(() => { setR(null); api(`/api/v2/papers?linked=1&q=${encodeURIComponent(q)}&limit=20&offset=${page * 20}`).then(setR); }, [q, page]);
   return (
     <>
       <div className="res-head"><h2>{q ? <><em>"{q}"</em> 연구정보</> : "최근 논문"}</h2>
-        <span className="cnt">논문 <b>{r ? r.total.toLocaleString() : "…"}</b>편{r && r.total_kci > 0 && <span className="muted"> (PubMed {r.total_pubmed.toLocaleString()} · KCI {r.total_kci.toLocaleString()})</span>}{rs && rs.total > 0 && <> · 연구자 <b>{rs.total.toLocaleString()}</b>명</>}</span>
+        <span className="cnt">논문 <b>{r ? r.total.toLocaleString() : "…"}</b>편{r && r.total_kci > 0 && <span className="muted"> (PubMed {r.total_pubmed.toLocaleString()} · KCI {r.total_kci.toLocaleString()})</span>}<span className="muted"> · 이 포털 데이터로 연구했다고 판정된 논문</span></span>
         {r?.query_used && r.query_used !== q && <span className="mode">영문 검색어 "{r.query_used}"</span>}</div>
-      {rs?.items?.length > 0 && (
-        <div className="mb2">
-          <h3 className="sub-h"><Icon n="users" />연구자 <span className="muted">이름·소속이 검색어와 맞고, 포털 데이터를 쓴 논문이 있는 연구자</span></h3>
-          <div className="rs-grid">{rs.items.slice(0, rsMore).map((x) => <ResearcherCard key={x.researcher_id} r={x} onOpen={setWho} />)}</div>
-          {rs.items.length > rsMore && <div className="row center mt"><Btn size="sm" onClick={() => setRsMore(rsMore + 12)}>연구자 더 보기</Btn></div>}
-        </div>
-      )}
       <div className="dlayout">
         <div className="card">
           <h3>논문</h3>
-          {!r ? <Empty><Spinner /> 검색 중…</Empty> : r.items.length ? r.items.map((p) => <PaperCard key={p.pmid} p={p} onOpen={(id) => go(`/paper/${encodeURIComponent(id)}`)} />)
-            : <Empty title="검색 결과가 없습니다">PubMed는 한국어 검색어를 AI가 영어로 바꿔 찾고, KCI는 한국어 그대로 찾습니다. 낱말을 줄이거나 바꿔 검색해 보세요.</Empty>}
+          {!r ? <Empty><Spinner /> 검색 중…</Empty> : r.items.length ? <div className="plist2">{r.items.map((p) => <PaperCard key={p.pmid} p={p} onAuthor={setWho} />)}</div>
+            : <Empty title="검색 결과가 없습니다">이 포털 데이터로 연구했다고 판정된 논문 중에서 찾습니다. 낱말을 줄이거나 바꿔 검색해 보세요.</Empty>}
           {r && r.total > 20 && (
             <div className="row end mt"><Btn size="sm" disabled={!page} onClick={() => setPage(page - 1)}>이전</Btn>
               <span className="muted">{page + 1} / {Math.ceil(r.total / 20)}</span>
@@ -157,7 +170,7 @@ function ResearchResults({ q }) {
         </div>
         <div>
           <div className="side-card"><h4>연구정보 범위</h4><div className="muted" style={{ fontSize: 12.5 }}>
-            논문 검색은 최근 5년 PubMed 논문과 KCI 의약학 논문이 대상이며, 두 출처를 번갈아 한 목록으로 보여 줍니다. '사용 데이터'가 붙은 논문은 포털 데이터셋을 실제 분석에 쓴 것으로 분류된 논문이며(PubMed·KCI), 데이터셋 상세에서도 볼 수 있습니다.</div></div>
+            이 포털 데이터셋을 실제 분석에 쓴 것으로 판정된 논문(PubMed · KCI)만 보여 줍니다. 제목을 누르면 원문, 저자 이름을 누르면 그 연구자의 논문을 볼 수 있습니다.</div></div>
         </div>
       </div>
       {who && <ResearcherDrawer id={who} onClose={() => setWho(null)} />}
@@ -177,7 +190,8 @@ function AiResults({ q }) {
     const idx = prev.length;
     const upd = (f) => setTurns((ts) => ts.map((t, i) => (i === idx ? f(t) : t)));
     setTurns([...prev, { q: text, r: null, a: "", st: "wait" }]);
-    const history = prev.filter((t) => t.st === "done").slice(-3).map((t) => ({ q: t.q, a: t.a, terms: t.r?.terms }));
+    const named = (t) => (t.a || "").replace(/\[\s*D(\d+)\s*\]/gi, (m, n) => { const d = t.r?.datasets?.[Number(n) - 1]; return d ? `${d.title} (${d.org_name})` : m; });
+    const history = prev.filter((t) => t.st === "done").slice(-10).map((t) => ({ q: t.q, a: named(t).slice(0, 800), terms: t.r?.terms }));   // 최대 10개 · 답변 앞 800자 (12/1)
     stops.current.push(askStream(text, {
       meta: (m) => upd((t) => ({ ...t, r: m, st: "streaming" })),
       delta: (d) => upd((t) => ({ ...t, a: t.a + d })),
@@ -186,16 +200,25 @@ function AiResults({ q }) {
     }, history));
     setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 60);
   };
+  const K = "ai:" + q;                              // 데이터셋을 보고 뒤로 와도 대화 그대로 (탭을 닫으면 사라짐)
   useEffect(() => {
     stops.current.forEach((f) => f()); stops.current = [];
-    setTurns([]); setInput("");
-    if (q) ask(q, []);
+    setInput("");
+    const saved = (q && kept.get(K)) || [];
+    const done = saved.filter((t) => t.st === "done" || t.st === "error");
+    if (done.length === saved.length && saved.length) setTurns(saved);
+    else if (saved.length) ask(saved[saved.length - 1].q, done);   // 답변 도중에 떠났던 질문은 다시 물음
+    else { setTurns([]); if (q) ask(q, []); }
     return () => stops.current.forEach((f) => f());
   }, [q]);
+  useEffect(() => { if (q && turns.length) kept.set(K, turns); }, [K, q, turns]);
   const send = () => { const t = input.trim(); if (!t || busy) return; setInput(""); ask(t, turns); };
   if (!q) return <Empty title="무엇이든 물어보세요">예: 간암 임상 데이터 알려줘 · 대장암 관련 논문</Empty>;
   return (
     <div className="ai-chat">
+      {/* 새 대화 (12/1) — 저장 없이 지금 대화를 비우고 처음부터. 서버 호출 없음 */}
+      <div className="ai-chat-head"><button className="btn sm newchat" type="button" disabled={busy}
+        onClick={() => { stops.current.forEach((f) => f()); stops.current = []; kept.del(K); go("/search?tab=ai"); }}><Icon n="refresh" />새 대화</button></div>
       {turns.map((t, i) => <AiTurn key={i} t={t} />)}
       <div ref={endRef} />
       <div className="ai-chat-input">
@@ -203,34 +226,109 @@ function AiResults({ q }) {
           placeholder={busy ? "답변을 쓰는 중입니다…" : "이어서 질문하기 (예: 그중 2020년 이후 자료만 알려줘)"} disabled={busy} />
         <button className="go" type="button" onClick={send} disabled={busy || !input.trim()} aria-label="보내기"><Icon n="send" /></button>
       </div>
-      <div className="muted small center">대화는 이 화면에만 남고 저장되지 않습니다. 위 검색창에 새로 검색하면 새 대화가 시작됩니다.</div>
     </div>
   );
+}
+
+/** AI 답변을 화면용으로 나눔 (11/30): [요약] 한 문장 / '- 데이터셋명 (기관)' + 설명 줄 / 관련 연구.
+ *  데이터셋명은 근거 목록과 이름·기관이 맞을 때만 링크. 형식이 안 맞으면 items 가 비고 원문 그대로 보여 줌 */
+const cut = (x, n) => { const t = String(x).replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n).replace(/\s\S*$/, "") + "…" : t; };
+function parseAnswer(text, datasets, raw = datasets) {
+  const summary = [], items = [];
+  let mode = "sum", cur = null;
+  for (const raw of (text || "").replace(/\r/g, "").split("\n")) {
+    const l = raw.trim();
+    if (!l) continue;
+    if (/^\[?(관련\s*)?(연구|논문)\]?\s*:?/.test(l)) { mode = "rel"; continue; }
+    if (mode === "rel") continue;                                  // 관련 논문은 아래 '관련 논문' 목록(링크)으로 보여 줌
+    if (/^[-•]\s+/.test(l)) { cur = { head: l.replace(/^[-•]\s+/, "").replace(/^데이터셋\s*:\s*/, ""), desc: [] }; items.push(cur); mode = "item"; continue; }
+    if (mode === "item") cur.desc.push(l.replace(/^<|>$/g, ""));
+    else summary.push(l.replace(/^\[(한\s*문장\s*)?요약\]\s*/, ""));
+  }
+  const used = new Set();
+  items.forEach((it) => {
+    const num = it.head.match(/^\[?\s*D(\d+)\s*\]?/i);      // '- [D2]' = 근거 목록 2번 (11/30) — 이름은 근거 목록에서 그대로 가져옴
+    if (num && raw[Number(num[1]) - 1]) {
+      const d = raw[Number(num[1]) - 1];
+      it.name = d.title; it.org = d.org_name;
+      // 번호 뒤에 같은 줄로 쓴 설명도 살림 — 이름 · '제공기관:' 같은 칸은 버림
+      const rest = it.head.slice(num[0].length).split("|").map((x) => x.trim())
+        .filter((x) => x && x !== d.title && !/^(데이터셋|제공기관|수집기간|대상자|키워드)\s*:/.test(x));
+      if (!it.desc.length && rest.length) it.desc = [rest.join(" · ")];
+      if (used.has(d.dataset_id)) { it.dup = true; return; }       // 같은 번호를 두 번 쓴 경우 뒤의 것은 버림 (12/1)
+      it.ds = d; used.add(d.dataset_id);
+      if (!it.desc.length && d.description) it.desc = [cut(d.description, 180)]; // AI가 번호만 쓰고 설명을 빼먹으면 데이터셋 개요 앞부분으로 (12/1)
+      return;
+    }
+    let name = it.head.replace(/[<>]|\*\*/g, ""), org = "";
+    const pipe = name.split("|").map((x) => x.trim());
+    if (pipe.length > 1) { name = pipe[0]; org = (pipe.find((x) => /^제공기관\s*:/.test(x)) || "").replace(/^제공기관\s*:\s*/, ""); }
+    const m = name.match(/^(.*?)\s*\(([^)]*)\)\s*$/);
+    if (m) { name = m[1]; org = org || m[2].split(",")[0].trim(); }
+    const pick = (nm, og) => {
+      const ok = (d) => !used.has(d.dataset_id) && d.title === nm;
+      if (og) return datasets.find((d) => ok(d) && ((d.org_name || "").includes(og) || og.includes(d.org_name || "@")));   // 기관이 적혀 있으면 기관까지 맞아야 링크
+      return datasets.find(ok);
+    };
+    it.name = name.trim(); it.org = org;
+    it.ds = pick(it.name, org);
+    if (!it.ds && org && datasets.some((d) => d.title === org)) { [it.name, it.org] = [org, it.name]; it.ds = pick(it.name, it.org); }   // '기관 (데이터셋명)'으로 뒤집어 쓴 경우
+    if (!it.ds && it.org) {                             // AI가 이름을 살짝 바꿔 쓴 경우('암등록' → '암등록 데이터') — 기관이 같고 이름이 거의 같으면 같은 데이터로 봄
+      const norm = (x) => (x || "").replace(/\s|데이터셋|데이터|DB|\(|\)/g, "").toLowerCase();
+      const sameOrg = (d) => !used.has(d.dataset_id) && d.org_name && ((d.org_name).includes(it.org) || it.org.includes(d.org_name));
+      const n = norm(it.name);
+      const cand = datasets.filter((d) => sameOrg(d) && n && (norm(d.title).includes(n) || n.includes(norm(d.title))));
+      if (cand.length === 1) { it.ds = cand[0]; it.name = cand[0].title; }
+    }
+    if (!it.ds) {                                       // 이름이 같은 데이터셋이 여럿이면 AI가 기관명만 쓰는 경우가 있음 → 기관명으로 찾음
+      const d = datasets.find((x) => !used.has(x.dataset_id) && x.org_name && x.org_name === it.name);
+      if (d) { it.ds = d; it.name = d.title; it.org = d.org_name; }
+    }
+    if (it.ds) used.add(it.ds.dataset_id);
+  });
+  const sum = summary.filter(Boolean).join(" ").replace(/\[?\bD(\d+)\b\]?/g, (m, n) => (raw[Number(n) - 1] ? `'${raw[Number(n) - 1].title}'` : m));
+  return { summary: sum, items: items.filter((it) => !it.dup).slice(0, 5), used };   // 최대 5개 (12/1)
 }
 
 function AiTurn({ t }) {
   const r = t.r;
   const papers = r ? [...r.linked_papers, ...r.papers].filter((p, i, a) => a.findIndex((x) => x.pmid === p.pmid) === i) : [];   // 같은 논문 한 번만
-  const openPaper = (id) => go(`/paper/${encodeURIComponent(id)}`);
+  const datasets = r ? r.datasets.filter((d, i, a) => a.findIndex((x) => x.dataset_id === d.dataset_id) === i) : [];        // 같은 데이터셋 한 번만
+  const openPaper = (id) => openPaperUrl(id);   // 12/1: 논문 상세 화면 대신 원문(PubMed · KCI) 새 창
+  const ans = parseAnswer(t.a, datasets, r ? r.datasets : []);
+  const structured = ans.items.some((it) => it.ds);          // 근거 목록과 하나도 안 맞으면(형식이 어긋난 답) 원문 그대로
+  const rest = structured ? datasets.filter((d) => !ans.used.has(d.dataset_id)) : datasets;
+  const caret = t.st === "streaming" && <span className="type-caret" />;
   return (
     <>
       <div className="ai-q"><div className="bubble">{t.q}</div></div>
       <div className="ai-a">
-        <div className="who"><Icon n="sparkle" />AI 검색 도우미{r && <span className="muted small"> · {r.intent === "paper" ? "논문 질문" : "데이터셋 질문"} · 주제어: {r.terms}</span>}</div>
+        <div className="who"><Icon n="sparkle" />AI 검색 도우미</div>
         <div className="bubble">
           {!r ? <div className="muted"><Spinner ai /> 근거 데이터셋을 고르는 중…</div>
-            : t.a ? <div className="body"><Linkified text={t.a} datasets={r.datasets} papers={papers} onPaper={openPaper} />{t.st === "streaming" && <span className="type-caret" />}</div>
+            : t.a ? (structured ? <>
+                {ans.summary && <div className="ai-sum">{ans.summary}</div>}
+                {ans.items.map((it, i) => (
+                  <div key={i} className="ai-item">
+                    <div className="t">{it.ds?.category && <Badge tone={`cat-${it.ds.category}`}>{it.ds.category}</Badge>}
+                      {it.ds ? <a onClick={() => go(`/dataset/${it.ds.dataset_id}`)}>{it.name}</a> : <b>{it.name}</b>}</div>
+                    <div className="m">{[it.ds?.org_name || it.org, it.ds?.temporal_start && `${it.ds.temporal_start}~${it.ds.temporal_end || ""}`,
+                      it.ds?.persons && `대상자 ${Number(it.ds.persons).toLocaleString()}명`].filter(Boolean).join(" · ")}</div>
+                    {it.desc.length > 0 && <div className="d">{it.desc.join(" ")}</div>}
+                  </div>))}
+                {caret}
+              </> : <div className="body"><Linkified text={(t.a || "").replace(/\[\s*D(\d+)\s*\]/gi, (m, n) => r?.datasets?.[Number(n) - 1]?.title || m)} datasets={datasets} papers={papers} onPaper={openPaper} />{caret}</div>)
             : t.st === "error" ? <div className="muted">AI 연결 실패 - 아래 근거 목록만 보여 드립니다. ({(t.err || "").slice(0, 120)})</div>
             : <div className="muted"><Spinner ai /> 답변을 쓰는 중…</div>}
           {t.st === "error" && t.a && <div className="muted small">{t.err}</div>}
-          {r && r.datasets.length > 0 && <div className="ai-refs"><div className="rh">근거 데이터셋 {r.datasets.length}건</div>
-            <div className="ref-grid">{r.datasets.map((d) => (
+          {r && rest.length > 0 && !structured && t.st !== "streaming" && <div className="ai-refs"><div className="rh">{structured ? `함께 찾은 데이터셋 ${rest.length}건` : `찾은 데이터셋 ${rest.length}건`}</div>
+            <div className="ref-grid">{rest.map((d) => (
               <a key={d.dataset_id} className="ref-card" onClick={() => go(`/dataset/${d.dataset_id}`)}>
                 <b>{d.title}</b><span>{d.org_name}{d.temporal_start ? ` · ${d.temporal_start}~${d.temporal_end || ""}` : ""}</span></a>))}</div></div>}
           {r && papers.length > 0 && <div className="ai-refs"><div className="rh">관련 논문</div>
             <ul className="ref-papers">{papers.slice(0, 5).map((p) => <li key={p.pmid + (p.dataset_title || "")}><a onClick={() => openPaper(p.pmid)}>{p.title}</a><span className="muted small"> · {p.journal} {p.pub_year}</span></li>)}</ul>
             <a className="small" onClick={() => go(`/search?tab=research&q=${encodeURIComponent(r.terms)}`)}>연구정보에서 더 찾기 →</a></div>}
-          {t.st === "done" && <div className="foot">시스템이 먼저 고른 데이터셋·논문만 근거로 답합니다. 밑줄 링크는 등록된 이름과 글자가 같을 때만 붙습니다.</div>}
+          {t.st === "done" && <div className="foot">시스템이 먼저 고른 데이터셋·논문만 근거로 답합니다. AI가 쓴 설명은 틀릴 수 있으니 상세 화면에서 확인해 주세요.</div>}
         </div>
       </div>
     </>

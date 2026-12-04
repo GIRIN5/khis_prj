@@ -90,7 +90,7 @@ function Dataset({ id }) {
             <tr key={r.pmid}>
               <td><input type="checkbox" checked={sel.includes(r.pmid)} onChange={() => setSel(sel.includes(r.pmid) ? sel.filter((x) => x !== r.pmid) : [...sel, r.pmid])} /></td>
               <td style={{ maxWidth: 520 }}><a onClick={() => setOpen(r.pmid)}><b>{r.title}</b></a><div className="muted small">{r.journal} · {r.pub_year} · PMID {r.pmid}</div>
-                {r.summary_ko && <div className="small">{r.summary_ko}</div>}</td>
+                {r.ai_summary && <div className="small"><span className="ai-tag">AI 요약</span>{r.ai_summary}</div>}</td>
               <td style={{ maxWidth: 360 }}><Badge t={r.verdict} /> <span className="muted small">{r.reviewer} {day(r.reviewed_at)}</span>
                 {r.reason && <div className="small muted" style={{ marginTop: 4 }}>{r.reason}</div>}</td>
               <td>{r.approval ? <Badge t={r.approval} /> : <span className="muted">대기</span>}<div className="muted small">{r.approved_by} {r.approved_at ? day(r.approved_at) : ""}</div></td>

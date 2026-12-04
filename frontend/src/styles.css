@@ -987,3 +987,6 @@ body { background: var(--bg); font-size: 14.5px; }
 .org-drop .org-new { color: var(--accent); border-top: 1px solid var(--border); margin-top: 4px; }
 .org-newbox { margin-top: 10px; padding: 12px; border: 1px dashed var(--border); border-radius: 8px; background: var(--bg-2, #f7f8fb); }
 .official-box { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2, #f7f8fb); flex-wrap: wrap; }
+
+/* 12/4 논문 한 줄 요약 앞 표시 — AI가 쓴 글임을 알림 */
+.ai-tag { display: inline-block; margin-right: 6px; padding: 0 5px; border: 1px solid var(--line, #d0d7e2); border-radius: 4px; font-size: 11px; line-height: 17px; color: var(--text-3, #6b7280); vertical-align: 1px; }

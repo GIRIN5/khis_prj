@@ -11,10 +11,11 @@
   * 검색식: batch.papers.pubmed_query_v1 (의정원 검색식·논문 목록은 보지 않고 작성)
   * 기간: 최근 5년 (발행일 2022-01-01 ~ 2026-12-31)
   * 비교: 의정원이 2025:2026 으로 한정한 데이터셋은 양쪽 모두 2025년 이후 논문만 비교 (기간 맞춤)
-  * 의정원 검색식(rsch.pub_query, 23종)도 그대로 다시 돌려 10/07 수집 건수와 재현 여부를 함께 봄
+  * 의정원 검색식(rsch.search_query 작성 '의정원', 23종)도 그대로 다시 돌려 10/07 수집 건수와 재현 여부를 함께 봄
   * 의정원이 연결하지 않은 286개 영역은 정답지가 없으므로 묶음별 건수 + 표본 검토 시트로 따로 정리
   * PubMed E-utilities 공개 API. 키 없이 초당 3회. .env 에 NCBI_API_KEY 가 있으면 초당 10회
-  * DB는 읽기만 (rsch.publication · rsch.dataset_publication = 의정원 판정, meta.offering = 제공→데이터셋)
+  * DB는 읽기만 (rsch.document · rsch.dataset_document 판정 주체 '의정원' = 의정원 판정, meta.offering = 제공→데이터셋)
+    단, 찾은 논문 중 pmd 에 없는 것은 pmd 에 넣음 (12/4)
 
 결과: data/papers_work/pubmed_match/
   hits.csv          검색식별로 찾은 PMID
@@ -37,6 +38,8 @@ from datetime import date
 import httpx
 import psycopg
 from psycopg.rows import dict_row
+
+from batch.papers import pubmed_fetch as PF
 
 from backend.core import config
 from batch.papers.pubmed_query_v1 import CANCER, KCURE_HOSP, Q
@@ -240,13 +243,14 @@ def rule_kcure(art):
 RULES = {"knhanes": rule_knhanes, "knhanes_air": rule_knhanes_air, "nhis": rule_nhis, "kcure": rule_kcure}
 
 
-# ------------------------------------------------------------------ 의정원 검색식 (DB rsch.pub_query, 10/07 수집분)
+# ------------------------------------------------------------------ 의정원 검색식 (DB rsch.search_query 작성 '의정원', 10/07 수집분)
 def kd_queries(conn):
     """의정원 검색식 23종: 수집일(fetched_at)이 있는 행만. 예전 hdp-proto 가 넣은 내부 검색어(수집일 없음)는 제외"""
-    rows = conn.execute("""SELECT q.query_txt, min(q.query_id) qid, max(q.hit_cnt) hit, array_agg(DISTINCT q.dataset_id) ds,
+    # 12/4 — v0.3 테이블로 고침 (예전 rsch.pub_query → rsch.search_query 작성 주체 '의정원', 데이터셋은 배열 칸)
+    rows = conn.execute("""SELECT q.query_txt, min(q.query_id) qid, max(q.hit_cnt) hit, array_agg(DISTINCT x.ds) ds,
                                   array_agg(DISTINCT o.offering_cd ORDER BY o.offering_cd) offs
-                           FROM rsch.pub_query q JOIN meta.offering o USING (dataset_id)
-                           WHERE q.fetched_at IS NOT NULL GROUP BY q.query_txt ORDER BY 2""").fetchall()
+                           FROM rsch.search_query q CROSS JOIN unnest(q.dataset_ids) x(ds) JOIN meta.offering o ON o.dataset_id = x.ds
+                           WHERE q.author_cd = '의정원' AND q.source_cd = 'PUBMED' GROUP BY q.query_txt ORDER BY 2""").fetchall()
     return [dict(code=f"KD{i:02d}", term=r["query_txt"], hit=r["hit"], ds=set(r["ds"]), offs=r["offs"]) for i, r in enumerate(rows, 1)]
 
 
@@ -287,18 +291,41 @@ def run_search(only=None):
             log(f"{code:<14} {n:>6,}건{' (상한 ' + str(MAX_PER_QUERY) + '건만)' if n > MAX_PER_QUERY else ''}")
         info.append((code, j["count"], len(j["ids"])))
         hits += [(code, p) for p in j["ids"]]
-    # 논문 정보 (중복 제거 후 200건씩)
-    art_f = CACHE / "articles.json"
-    arts = json.loads(art_f.read_text(encoding="utf-8")) if art_f.exists() else {}
-    need = sorted({p for _, p in hits} - set(arts))
-    log(f"논문 정보 받기: {len(need):,}건 (이미 받은 것 {len(arts):,}건)")
-    for i in range(0, len(need), 200):
-        for a in pm.fetch(need[i:i + 200]):
-            arts[a["pmid"]] = a
-        if (i // 200) % 10 == 9 or i + 200 >= len(need):
-            art_f.write_text(json.dumps(arts, ensure_ascii=False), encoding="utf-8")
-            log(f"  {min(i + 200, len(need)):,}/{len(need):,}")
+    # 논문 정보 (12/4 변경) — 찾은 논문은 먼저 pmd(PubMed 원본)에 넣고, 정보는 pmd 에서 읽음
+    #   예전: 여기서 PubMed 를 다시 받아 몇 칸만 뽑아 쓰고 원본은 버림 → pmd 에 없는 논문은 저자 · MeSH 가 비었음 (4,882건)
+    #   지금: pmd 에 없는 PMID 만 번호로 받아 원본 보관 + pmd 적재 (pubmed_fetch.fill_ids) → articles.json 은 pmd 에서 만든 사본
+    ids = sorted({p for _, p in hits})
+    log(f"찾은 논문 {len(ids):,}건 — pmd 에 없는 것만 PubMed 에서 받아 pmd 에 넣음")
+    PF.fill_ids(ids, "match")
+    with psycopg.connect(config.portal_dsn()) as c:
+        arts = PF.articles_from_pmd(c, ids)
+    miss = len(ids) - len(arts)
+    if miss:
+        log(f"  ! pmd 에도 PubMed 에도 없는 PMID {miss:,}건 (삭제 · 병합된 번호) — 논문 정보 없이 건너뜀")
+    art_f = CACHE / "articles.json"                  # 예전 버전(v1 · v2 …) 비교에도 쓰므로 합쳐서 저장
+    allarts = json.loads(art_f.read_text(encoding="utf-8")) if art_f.exists() else {}
+    allarts.update(arts)
+    art_f.write_text(json.dumps(allarts, ensure_ascii=False), encoding="utf-8")
     return hits, arts, info
+
+
+def ai_cache(conn, set_cd="v2c"):
+    """AI 판정 캐시 (검색식코드|PMID → [판정, 근거, 모델]). 파일이 없으면 연구정보에 저장된 AI 판정으로 다시 만듦 (12/4)
+    — 11/17 캐시 파일이 지워져 있었음. 판정 결과는 DB(rsch.dataset_document 판정 주체 'AI')에 그대로 있으므로 그걸로 복원"""
+    f = CACHE / f"ai_judge_{set_cd}.json"
+    if f.exists():
+        return json.loads(f.read_text(encoding="utf-8"))
+    out = {}
+    for r in conn.execute("""SELECT q.query_cd, d.source_key, dd.verdict_cd, dd.evidence_txt, dd.judge_model_nm
+                               FROM rsch.dataset_document dd JOIN rsch.document d USING (document_id)
+                               JOIN rsch.search_query q ON q.query_id = dd.query_id
+                              WHERE dd.judged_by_cd = 'AI' AND q.query_set_cd = %s AND d.source_cd = 'PUBMED'""", (set_cd,)):
+        r = list(r.values()) if isinstance(r, dict) else list(r)
+        out.setdefault(f"{r[0]}|{r[1]}", [r[2], r[3] or "", r[4] or ""])
+    CACHE.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    log(f"AI 판정 캐시 없음 → 연구정보의 AI 판정 {len(out):,}건으로 복원 ({f.name})")
+    return out
 
 
 def load_kd_cache(kd):
@@ -373,8 +400,8 @@ def compare(hits, arts, info, kd=None, conn=None, save=True, prev=None, rule_log
     for cd, d in off2ds.items():
         ds_cds[d].append(cd)
     # 의정원 판정 (같은 기간만)
-    key = conn.execute("""SELECT dp.dataset_id, p.source_key pmid, dp.verdict_cd, p.title, p.pub_yr FROM rsch.dataset_publication dp
-                          JOIN rsch.publication p USING (pub_id) WHERE p.source_cd='PUBMED'""").fetchall()
+    key = conn.execute("""SELECT dp.dataset_id, p.source_key pmid, dp.verdict_cd, p.title, p.pub_yr FROM rsch.dataset_document dp
+                          JOIN rsch.document p USING (document_id) WHERE p.source_cd='PUBMED' AND dp.judged_by_cd = '의정원'""").fetchall()
     theirs = {(r["dataset_id"], r["pmid"]) for r in key if r["verdict_cd"] == "확인" and (r["pub_yr"] or 0) >= ds_from[r["dataset_id"]]}
     verdict = {(r["dataset_id"], r["pmid"]): r["verdict_cd"] for r in key}
     their_title = {r["pmid"]: (r["title"], r["pub_yr"]) for r in key}

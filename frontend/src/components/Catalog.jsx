@@ -15,15 +15,42 @@ export const dsLink = (d) => `/dataset/${d.dataset_id}${d.offering_id ? `?o=${d.
 export const fromV1 = (x) => ({
   ...x, org_name: x.organization, catalog_title: x.catalog, keywords: x.keywords || [],
   temporal_start: x.period?.start_year, temporal_end: x.period?.end_year, period_txt: x.period?.text,
-  same_data_cnt: x.same_data_count, table_cnt: x.table_count, paper_cnt: x.paper_count, view_cnt: x.view_count,
+  same_data_cnt: x.same_data_count, table_cnt: x.table_count, paper_cnt: x.paper_count, paper_reviewed_cnt: x.paper_reviewed_count, view_cnt: x.view_count,
   updated_norm: x.updated, access_type: x.apply_type,
 });
 
 /** 제공 창구 코드 → 화면 이름 */
 export const CHANNEL_KO = { 의데중: "의료데이터 중심병원", 보빅: "보건의료 빅데이터 플랫폼", 공공직접: "공공기관 직접 제공", "K-CURE": "K-CURE", Agent: "협력 병원(CDM)" };
+/** 키워드 칩 (12/1): 누르면 그 키워드로 데이터셋 검색(API-01 q). 카드 · 상세 공용 — 카드 클릭(상세 이동)과 겹치지 않게 전파 막음 */
+export function KwChip({ k }) {
+  const run = (e) => { e.stopPropagation(); go(`/search?tab=dataset&q=${encodeURIComponent(k)}`); };
+  return <a className="tagchip kwlink" role="button" tabIndex={0} title={`'${k}' 데이터셋 검색`} onClick={run}
+    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); run(e); } }}>#{k}</a>;
+}
 const kwOf = (d) => (Array.isArray(d.keywords) ? d.keywords : String(d.keywords || "").split(",")).map((x) => x.trim()).filter((x) => x && x !== d.title).slice(0, 4);
 
 /** 검색 결과 카드 (의정원 프로토타입 카드 구성: 구분·기관 / 제목 / 기관·수집기간 / 키워드 / 창구·논문·갱신 + 오른쪽 버튼) */
+/** 표형 결과 (11/30) — 의정원 프로토타입 '표로 보기'와 같은 열: 데이터셋명 · 기관명 · 수집기간 · 최종 업데이트 · 키워드 · 신청 */
+export function DatasetTable({ items }) {
+  return (
+    <div className="ds-table"><table>
+      <thead><tr><th>데이터셋명</th><th>기관명</th><th>수집기간</th><th>최종 업데이트</th><th>키워드</th><th>신청</th></tr></thead>
+      <tbody>{items.map((d) => {
+        const kws = kwOf(d);
+        return (
+          <tr key={d.offering_id || d.dataset_id} onClick={() => go(dsLink(d))}>
+            <td className="t"><a>{d.title}</a></td>
+            <td className="nowrap">{d.org_name || "-"}</td>
+            <td className="nowrap">{period(d.temporal_start, d.temporal_end)}</td>
+            <td className="nowrap">{d.updated_norm || "-"}</td>
+            <td className="kw"><span title={kws.join(", ")}>{kws.length ? kws.slice(0, 4).join(", ") : "-"}</span></td>
+            <td onClick={(e) => e.stopPropagation()}><Btn size="sm" icon="doc" onClick={() => go(dsLink(d))}>신청안내</Btn></td>
+          </tr>);
+      })}</tbody>
+    </table></div>
+  );
+}
+
 export function DatasetCard({ d }) {
   const { has, toggle } = useCart();
   const inCart = has(d.dataset_id);
@@ -33,20 +60,19 @@ export function DatasetCard({ d }) {
       <div className="body">
         <div className="top">
           <Badge tone={`cat-${d.category}`}>{d.category}</Badge>
-          {d.same_data_cnt > 1 && <Badge tone="warn" title="같은 데이터를 다른 창구에서도 신청할 수 있습니다">다른 창구 {d.same_data_cnt - 1}곳</Badge>}
         </div>
         <div className="ttl">{d.title}</div>
         <div className="sub"><Icon n="hub" />{d.org_name || "-"} · 수집 기간 {period(d.temporal_start, d.temporal_end)}{d.persons ? ` · 대상자 ${fmtN(d.persons)}명` : ""}</div>
-        {kws.length > 0 && <div className="kws">{kws.map((k) => <span key={k} className="tagchip">#{k}</span>)}</div>}
+        {kws.length > 0 && <div className="kws">{kws.map((k) => <KwChip key={k} k={k} />)}</div>}
+        {d.summary && <div className="dsum">{d.summary}</div>}
         <div className="meta2">
-          <span className="ch"><Icon n="link" />{CHANNEL_KO[d.channel] || d.channel || d.catalog_title}</span>
-          {d.table_cnt > 0 && <span><Icon n="table" />{d.table_cnt}개 테이블</span>}
-          <span className={d.paper_cnt > 0 ? "pp" : ""}><Icon n="book" />관련 논문 {fmtN(d.paper_cnt || 0)}편</span>
-          {d.updated_norm && <span><Icon n="history" />{d.updated_norm}</span>}
+          <span>조회 <b>{fmtN(d.view_cnt || 0)}</b></span>
+          <span className={d.paper_cnt > 0 ? "pp" : ""}>관련 논문 <b>{fmtN(d.paper_cnt || 0)}</b>편{d.paper_cnt > 0 && <span className="muted"> (검수 {fmtN(d.paper_reviewed_cnt || 0)})</span>}</span>
+          {/* 업데이트 날짜는 카드에서 뺌 (12/1: 원천 값에 갱신일 · 수집 종료일 · 작성 기준일이 섞여 있어 오해 소지, 상세에만 참고로 둠) */}
+          <span className="ch">신청 창구 <b>{CHANNEL_KO[d.channel] || d.channel || d.catalog_title}</b></span>
         </div>
       </div>
       <div className="dc-side" onClick={(e) => e.stopPropagation()}>
-        <Btn size="sm" kind="primary" onClick={() => go(dsLink(d))}>상세 보기</Btn>
         {on("apply") ? <Btn size="sm" icon={inCart ? "check" : "cart"} onClick={() => toggle({ dataset_id: d.dataset_id, title: d.title, org_nm: d.org_name })}>{inCart ? "담음" : "담기"}</Btn>
           : <Btn size="sm" icon="cart" className="soon" disabled title={SOON}>담기</Btn>}
         <span className="acc">{d.access_type === "포털신청" ? "포털 신청" : "기관에서 신청"}</span>
@@ -71,34 +97,29 @@ export function ResearcherChips({ rows, onOpen }) {
     <a key={r.researcher_id} onClick={() => onOpen?.(r.researcher_id)}><b>{r.name}</b>{r.org && <span>{r.org}</span>}<em>{r.n}편</em></a>))}</div>;
 }
 
+/** 연구자 팝업 (12/1): 이 연구자가 이 포털 데이터로 연구했다고 판정된 논문 — 각 논문은 연구정보 결과와 같은 칸(제목 → 원문, 저자 → 그 연구자) */
 export function ResearcherDrawer({ id, onClose }) {
+  const [cur, setCur] = useState(id);
   const [r, setR] = useState(null);
-  const [paper, setPaper] = useState(null);
-  useEffect(() => { setR(null); api(`/api/v2/researchers/${id}`).then(setR).catch(() => setR({ error: true })); }, [id]);
+  useEffect(() => { setCur(id); }, [id]);
+  useEffect(() => { setR(null); api(`/api/v2/researchers/${cur}`).then(setR).catch(() => setR({ error: true })); }, [cur]);
   return (
-    <Overlay onClose={onClose}>
-      <div className="drawer" style={{ width: 640 }}>
+    <Overlay onClose={onClose} center>
+      <div className="rs-pop">
         <button className="x-btn" onClick={onClose}>✕</button>
         {!r ? <Empty>불러오는 중…</Empty> : r.error ? <Empty>연구자를 찾을 수 없습니다</Empty> : (
           <>
-            <div className="row"><Badge tone="info">연구자</Badge>{r.orcid && <a href={`https://orcid.org/${r.orcid}`} target="_blank" rel="noreferrer">ORCID {r.orcid}</a>}</div>
-            <h3 style={{ margin: "10px 0 4px" }}>{r.name}</h3>
-            <div className="muted">{(r.orgs || []).slice(0, 3).join(" · ") || "-"}</div>
-            <div className="dfacts mt">
-              <div><div className="v">{r.linked_cnt}</div><div className="k">포털 데이터 활용 논문</div></div>
-              <div><div className="v">{r.paper_cnt}</div><div className="k">수집된 논문 전체</div></div>
-              <div><div className="v">{r.first_cnt}</div><div className="k">제1저자</div></div>
-              <div><div className="v">{r.last_cnt}</div><div className="k">교신(마지막) 저자</div></div>
-            </div>
-            {r.datasets.length > 0 && <><h4>사용한 데이터</h4><div>{r.datasets.map((d) => (
-              <span key={d.dataset_id} className="tagchip link" onClick={() => { onClose(); go(`/dataset/${d.dataset_id}`); }}>{d.title} · {d.n}편</span>))}</div></>}
-            <h4>포털 데이터 활용 논문 {r.linked_cnt > r.papers.length ? `(최근 ${r.papers.length}편)` : ""}</h4>
-            {r.papers.map((p) => <PaperCard key={`${p.source}-${p.pmid}`} p={p} onOpen={setPaper} />)}
-            <div className="muted small mt">같은 이름·소속 계열·ORCID로 묶은 결과라 동명이인이 섞이거나 한 사람이 나뉠 수 있습니다.</div>
+            <div className="rs-name">{r.name}{r.orcid && <a className="orcid" href={`https://orcid.org/${r.orcid}`} target="_blank" rel="noreferrer">ORCID</a>}</div>
+            <div className="muted">{(r.orgs || []).slice(0, 3).join(" · ") || "소속 정보 없음"}</div>
+            <div className="rs-stat"><b>{r.linked_cnt}</b>편 · 이 포털 데이터로 연구했다고 판정된 논문</div>
+            {r.datasets.length > 0 && <><h4>연구에 쓴 데이터</h4><div className="rs-ds">{r.datasets.map((d) => (
+              <a key={d.dataset_id} onClick={() => { onClose(); go(`/dataset/${d.dataset_id}`); }}>{d.title} <span>{d.n}편</span></a>))}</div></>}
+            <h4>논문 {r.linked_cnt > r.papers.length ? `(최근 ${r.papers.length}편)` : `${r.papers.length}편`}</h4>
+            <div className="plist2">{r.papers.map((p) => <PaperCard key={`${p.source}-${p.pmid}`} p={p} onAuthor={(x) => x !== cur && setCur(x)} />)}</div>
+            <div className="muted small mt">논문에 적힌 이름 · 소속 · ORCID로 묶은 결과라 동명이인이 섞이거나 한 사람이 나뉠 수 있습니다.</div>
           </>
         )}
       </div>
-      {paper && <PaperDrawer pmid={paper} onClose={() => setPaper(null)} />}
     </Overlay>
   );
 }
@@ -109,7 +130,7 @@ export const isKci = (p) => p.source === "KCI" || String(p.pmid || "").startsWit
 function SourceLink({ p }) {
   return isKci(p)
     ? <a href={KCI_URL(p.pmid)} target="_blank" rel="noreferrer">KCI</a>
-    : <a href={`https://pubmed.ncbi.nlm.nih.gov/${p.pmid}/`} target="_blank" rel="noreferrer">PMID {p.pmid}</a>;
+    : <a href={`https://pubmed.ncbi.nlm.nih.gov/${p.pmid}/`} target="_blank" rel="noreferrer">PubMed</a>;   // PubMed·KCI 같은 방식으로 — PMID 번호는 표시 안 함 (11/30)
 }
 
 /** 데이터셋 ↔ 논문 연결 표시 (11/19): 담당자가 승인한 것 '검수 완료', 나머지 '자동 분류' + 판정 근거 */
@@ -126,26 +147,46 @@ function LinkMark({ p }) {
   );
 }
 
-export function PaperCard({ p, onOpen, right }) {
-  // 소속 원문에서 기관 이름 부분만 (Department of … 보다 University/Hospital/대학/병원 쪽을 고름)
-  const short = (x) => {
-    const parts = (x || "").split(/[,/;]/).map((t) => t.trim()).filter(Boolean);
-    return (parts.find((t) => /universit|hospital|institut|center|centre|college|agency|대학|병원|센터|연구원|청$/i.test(t)) || parts[0] || "").slice(0, 40);
+/** 논문 원문 주소 (12/1): 논문 상세 화면은 잠시 끄고 원문(PubMed · KCI)으로 바로 연결 */
+export const paperUrl = (p) => {
+  const id = typeof p === "object" ? p.pmid : p;
+  return (typeof p === "object" && p.url) || (String(id || "").startsWith("ART") ? KCI_URL(id) : `https://pubmed.ncbi.nlm.nih.gov/${id}/`);
+};
+export const openPaperUrl = (p) => window.open(paperUrl(p), "_blank", "noopener");
+
+/** 저자 소속: 표준 기관명(org) 우선, 없으면 소속 원문에서 기관 이름 부분만 */
+const affShort = (a) => {
+  if (a.org) return a.org;
+  const parts = (a.aff || "").split(/[,/;]/).map((t) => t.trim()).filter(Boolean);
+  return (parts.find((t) => /universit|hospital|institut|center|centre|college|agency|대학|병원|센터|연구원|청$/i.test(t)) || parts[0] || "").slice(0, 40);
+};
+
+/** 저자 줄 (12/1, 의정원 프로토타입 방식): "제1저자 (소속), 제2저자, et al." — 이름을 누르면 그 연구자의 포털 데이터 활용 논문 */
+export function AuthorLine({ p, onAuthor, n = 2 }) {
+  const au = (p.authors || []).slice(0, n);
+  if (!au.length) return null;
+  const more = (p.author_cnt || 0) > au.length;
+  const name = (a, i) => {
+    const label = <>{a.name}{i === 0 && affShort(a) && <span className="aff"> ({affShort(a)})</span>}</>;
+    return a.rid && onAuthor
+      ? <a key={i} className="au-link" title="이 연구자의 논문 보기" onClick={(e) => { e.stopPropagation(); onAuthor(a.rid); }}>{label}</a>
+      : <span key={i}>{label}</span>;
   };
-  const au = (p.authors || []).map((a) => (a.aff ? `${a.name}(${short(a.aff)})` : a.name)).join(", ");
+  return <span className="au">{au.map((a, i) => <span key={i}>{i > 0 && ", "}{name(a, i)}</span>)}{more && ", et al."}</span>;
+}
+
+/** 논문 한 편 (12/1 개편): 배경 있는 칸 하나 = 논문 하나. 제목(원문 새 창) · 출처 배지 / 국문·영문 제목 / 한 줄 요약 / 저자 · 학술지 · 연도 / 사용 데이터 */
+export function PaperCard({ p, onAuthor, right }) {
+  const ds = p.datasets || [];
   return (
-    <div className="pcard">
-      <div className="pt">{onOpen ? <a onClick={() => onOpen(p.pmid)}>{p.title}</a> : <span>{p.title}</span>}{isKci(p) && <Badge>KCI</Badge>}</div>
-      {p.title_en && p.title_en !== p.title && <div className="muted small">{p.title_en}</div>}
-      {p.summary_ko && <div className="ps">{p.summary_ko}</div>}
-      <div className="pm">
-        {au}{p.author_cnt > 3 ? ` 외 ${p.author_cnt - 3}명` : ""} · {p.journal} · {p.pub_year} ·{" "}
-        <SourceLink p={p} />
-        {(p.datasets || []).length > 0 && <> · 사용 데이터 {p.datasets.slice(0, 3).map((d) => (
-          <a key={d.dataset_id} className="ds" onClick={() => go(`/dataset/${d.dataset_id}`)}> {d.title}</a>))}{p.datasets.length > 3 && <span className="muted"> 외 {p.datasets.length - 3}</span>}</>}
-        {p.dataset_title && <> · <span className="ds">{p.dataset_title}</span></>}
-      </div>
-      <LinkMark p={p} />
+    <div className="pcard pcard2">
+      <div className="pt"><a href={paperUrl(p)} target="_blank" rel="noreferrer">{p.title}</a><Badge>{isKci(p) ? "KCI" : "PubMed"}</Badge></div>
+      {p.title_en && p.title_en !== p.title && <div className="pt2">{p.title_en}</div>}
+      {p.ai_summary && <div className="ps"><span className="ai-tag">AI 요약</span>{p.ai_summary}</div>}
+      <div className="pm"><AuthorLine p={p} onAuthor={onAuthor} />{(p.authors || []).length > 0 && " · "}{[p.journal, p.pub_year].filter(Boolean).join(" · ")}</div>
+      {(ds.length > 0 || p.dataset_title) && <div className="pd">사용 데이터 {ds.slice(0, 3).map((d, i) => (
+        <span key={d.dataset_id}>{i > 0 && ", "}<a className="ds" onClick={() => go(`/dataset/${d.dataset_id}`)}>{d.title}</a></span>))}
+        {ds.length > 3 && <span className="muted"> 외 {ds.length - 3}</span>}{p.dataset_title && <span className="ds">{p.dataset_title}</span>}</div>}
       {right}
     </div>
   );

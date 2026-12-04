@@ -17,6 +17,7 @@ from backend.core import config, db
 # 주소 앞부분 → 기능 (위에서부터 먼저 맞는 것). 목록에 없는 /api 는 proto 로 봄
 FEATURE_ROUTES = [
     ("/api/v1/", "search"),
+    ("/api/web/", "search"),                        # 우리 웹(프로토타입) 화면용 — /api/v1 은 API 정의서 모양 (12/3)
     ("/api/v2/datasets/", "search_detail_extra"),   # 상세 화면 부가 기능: 논문 더 보기 · 신청 클릭 기록 (아래에서 다시 나눔)
     ("/api/v2/dcat/", "search"),                    # 상세 화면 '메타데이터 내려받기'
     ("/api/v2/code-sets/", "search"),               # 상세 화면 코드표 보기

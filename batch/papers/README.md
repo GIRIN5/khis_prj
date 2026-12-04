@@ -10,12 +10,15 @@
 | 1. 원문 받기 → DB | `batch.papers.pubmed_fetch fetch` → `load` (pmd 스키마) | `batch.papers.kci_fetch fetch` → `load` (kci 스키마) |
 | 2. 데이터셋별 후보 찾기 | `batch.papers.pubmed_match --set v2c` | `batch.papers.kci_match` |
 | 3. 규칙 판정 | `batch.papers.pubmed_judge` | (4 뒤) `batch.papers.kci_judge --apply` |
-| 4. 연구정보에 넣기 | `batch.papers.pubmed_load_rsch` | `batch.papers.kci_load_rsch --apply` |
-| 5. AI 판정 ('검토'만) | `batch.papers.pubmed_ai_judge --all` | `batch.papers.kci_ai_judge` → `--apply` |
+| 4. AI 판정 ('검토'만) | `batch.papers.pubmed_ai_judge --all` (넣기 전에 — 결과를 넣을 때 씀) | (5에서) |
+| 5. 연구정보에 넣기 | `batch.papers.pubmed_load_rsch` | `batch.papers.kci_load_rsch --apply` → `batch.papers.kci_ai_judge` → `--apply` |
 | 6. 연구자 명단 | `batch.papers.researchers --apply` (둘 다 끝난 뒤) | |
 | 7. 표본 검수 | `batch.papers.link_review` → `--import 파일.xlsx --apply` | |
 
 각 도구는 미리 보기가 기본이고 `--apply` 로 DB에 씁니다. 자세한 옵션은 각 파일 맨 위 설명.
+
+**PubMed 원본은 pmd 한 곳 (12/4).** 2단계(`pubmed_match`)가 찾은 논문 중 pmd 에 없는 것은 번호로 받아 pmd 에 먼저 넣고, 4단계는 제목 · 초록 · 저자를 pmd 에서 옮깁니다.
+의정원 이관 · 수동 연결 등 다른 길로 들어온 논문은 `batch.papers.pubmed_fetch fill` 로 pmd 를 채운 뒤 6단계를 돌립니다.
 
 ## 파일
 

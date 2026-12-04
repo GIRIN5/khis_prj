@@ -7,6 +7,7 @@
   .\\.venv\\Scripts\\python -m batch.papers.pubmed_fetch fetch                  3) 전체 받기 (중단 후 다시 실행하면 이어 받음)
   .\\.venv\\Scripts\\python -m batch.papers.pubmed_fetch load                   4) 받은 원본 XML → DB (pmd 스키마)
   .\\.venv\\Scripts\\python -m batch.papers.pubmed_fetch report                 5) 결과 요약 (복사해서 붙여 주세요)
+  .\\.venv\\Scripts\\python -m batch.papers.pubmed_fetch fill [--dry]            연구정보에는 있는데 pmd 에 없는 논문을 번호로 받아 채움 (12/4)
 
 방식
  - 공식 API(E-utilities)만 사용. API 키는 .env 의 NCBI_API_KEY (화면에 출력하지 않음)
@@ -393,9 +394,9 @@ def ddl():
 
 
 # ------------------------------------------------------------------ 4) load
-def cmd_load(a):
+def cmd_load(a, files=None):
     import psycopg
-    files = sorted(RAW.glob("edat_*/batch_*.xml.gz"))
+    files = files or sorted(RAW.glob("*/batch_*.xml.gz"))
     if not files:
         print("받은 원본이 없습니다. 먼저 fetch 를 실행하세요.")
         return
@@ -434,6 +435,80 @@ def cmd_load(a):
             if k % 50 == 0 or k == len(files):
                 print(f"  [{k}/{len(files)}] 누적 {n_art:,}건 · {(time.time() - t0) / 60:.1f}분")
     print(f"\n적재 완료: {n_art:,}건 · {(time.time() - t0) / 60:.1f}분")
+
+
+# ------------------------------------------------------------------ fill: 연구정보에는 있는데 pmd 에 없는 논문 채우기 (12/4)
+from psycopg.rows import tuple_row
+
+
+def missing_in_pmd(conn, ids):
+    """PMID 목록 중 pmd 에 없는 것"""
+    ids = sorted({str(x) for x in ids if str(x).isdigit()})
+    if not ids:
+        return []
+    have = {r[0] for r in conn.cursor(row_factory=tuple_row).execute(f"SELECT pmid FROM {SCHEMA}.pm_article WHERE pmid = ANY(%s)", (ids,))}
+    return [x for x in ids if x not in have]
+
+
+def fill_ids(ids, tag):
+    """PMID 를 번호로 직접 받아(efetch, 조건 없음) 원본 XML 보관 + pmd 적재. 이미 pmd 에 있는 것은 건너뜀. 반환: 받은 건수
+    tag: 보관 폴더 이름 앞부분 (rsch_fill · match …) → data/papers_raw/pubmed_raw/{tag}_YYMMDD_HHMM/"""
+    import psycopg
+    with psycopg.connect(config.portal_dsn()) as conn:
+        conn.execute(ddl())
+        conn.commit()
+        ids = missing_in_pmd(conn, ids)
+    if not ids:
+        return 0
+    wdir = RAW / f"{tag}_{dt.datetime.now():%y%m%d_%H%M}"
+    wdir.mkdir(parents=True, exist_ok=True)
+    (wdir / "ids.json").write_text(json.dumps(ids), encoding="utf-8")
+    files, got = [], 0
+    with C._client() as c:
+        for b, i in enumerate(range(0, len(ids), BATCH), 1):
+            f = wdir / f"batch_{b:04d}.xml.gz"
+            r = _call(c, "post", EF, data={"db": "pubmed", "id": ",".join(ids[i:i + BATCH]), "retmode": "xml", **C._ncbi_params()})
+            tmp = f.with_suffix(".tmp")
+            with gzip.open(tmp, "wb") as g:
+                g.write(r.content)
+            tmp.replace(f)
+            got += r.content.count(b"<PubmedArticle>")
+            files.append(f)
+    print(f"pmd 에 없던 {len(ids):,}건 → 받음 {got:,}건 ({wdir.name})")
+    cmd_load(None, files)
+    return got
+
+
+def articles_from_pmd(conn, ids):
+    """pmd 에서 논문 정보 (pubmed_match · pubmed_load_rsch 가 쓰던 모양 그대로): pmid → {title, abstract, journal, year, doi, affiliations, pub_date}"""
+    # 호출 쪽 연결이 dict_row 여도 순서로 읽도록 tuple_row 커서 사용
+    rows = conn.cursor(row_factory=tuple_row).execute(f"""
+        SELECT a.pmid, a.title, a.abstract, coalesce(a.journal_iso, a.journal) journal, a.pub_year, a.doi, a.pub_date,
+               (SELECT string_agg(DISTINCT x, ' | ') FROM {SCHEMA}.pm_author u, unnest(u.affiliations) x WHERE u.pmid = a.pmid) affs
+          FROM {SCHEMA}.pm_article a WHERE a.pmid = ANY(%s)""", (sorted({str(x) for x in ids}),)).fetchall()
+    return {r[0]: {"pmid": r[0], "title": r[1] or "", "abstract": r[2] or "", "journal": r[3] or "", "year": str(r[4] or ""),
+                   "doi": r[5] or "", "pub_date": r[6], "affiliations": (r[7] or "")[:4000]} for r in rows}
+
+
+def cmd_fill(a):
+    """rsch.document 의 PubMed 논문 중 pmd 에 없는 PMID 를 번호로 직접 받아(efetch) 원본 보관 + pmd 적재 (12/4)
+    왜: pmd 는 'Korea[ad] AND humans[mh]' 조건으로 받았고, 데이터셋별 논문 찾기(pubmed_match)는 'Korea*[tiab]'(제목 · 초록)로
+        PubMed 에 직접 검색함 — 조건이 달라 찾기에서만 걸린 논문은 pmd 에 없어 저자 · MeSH 가 비었음.
+        12/4 부터 pubmed_match 도 찾은 논문을 pmd 에 먼저 넣으므로, 이 명령은 의정원 이관 · 수동 연결 등 다른 길로 들어온 논문용
+    --dry : 건수만 보고 받지 않음"""
+    import psycopg
+    with psycopg.connect(config.portal_dsn()) as conn:
+        conn.execute(ddl())
+        conn.commit()
+        ids = [r[0] for r in conn.execute(f"""
+            SELECT DISTINCT d.source_key FROM rsch.document d
+             WHERE d.source_cd = 'PUBMED' AND d.source_key ~ '^[0-9]+$'
+               AND NOT EXISTS (SELECT 1 FROM {SCHEMA}.pm_article a WHERE a.pmid = d.source_key)""").fetchall()]
+    print(f"pmd 에 없는 PubMed 논문 {len(ids):,}건")
+    if not ids or a.dry:
+        return
+    fill_ids(ids, "rsch_fill")
+    print("다음: python -m batch.papers.researchers --apply  (저자 복사 · 연구자 명단 다시 만들기)")
 
 
 # ------------------------------------------------------------------ 5) report
@@ -490,11 +565,12 @@ def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["count", "fetch", "load", "report"])
+    ap.add_argument("cmd", choices=["count", "fetch", "load", "report", "fill"])
+    ap.add_argument("--dry", action="store_true", help="fill: 건수만")
     ap.add_argument("--from", dest="y0", type=int, default=dt.date.today().year - 10)
     ap.add_argument("--sample", action="store_true", help="지난달 1개월만 받기")
     a = ap.parse_args()
-    {"count": cmd_count, "fetch": cmd_fetch, "load": cmd_load, "report": cmd_report}[a.cmd](a)
+    {"count": cmd_count, "fetch": cmd_fetch, "load": cmd_load, "report": cmd_report, "fill": cmd_fill}[a.cmd](a)
 
 
 if __name__ == "__main__":

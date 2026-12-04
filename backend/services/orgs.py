@@ -95,8 +95,8 @@ def resolve(conn, name, org_type=None, user="시스템", source=None):
         _audit(conn, oid, "org_name", "등록", None, {"name": name, "type": "표기변형"}, "띄어쓰기·법인 표기만 다른 이름 — 자동 연결", user)
         return oid
     if not org_type:
-        org_type = "중개포털" if "보건의료정보원" in name else "공공기관" if re.search(
-            r"중앙암등록|통계청|국가데이터처|심사평가원|심평원|건강보험|공단|질병관리청|국립", name) else "의료기관"
+        org_type = "공공기관" if re.search(
+            r"보건의료정보원|중앙암등록|통계청|국가데이터처|심사평가원|심평원|공단|질병관리청", name) else "의료기관"   # 미확정 기관의 임시 유형 — 확정 때 관리자가 정함
     oid = conn.execute("INSERT INTO cmm.organization (org_nm, org_type_cd, created_by) VALUES (%s,%s,%s) RETURNING org_id",
                        (name, org_type, user)).fetchone()["org_id"]
     typ = "표기" if ready(conn)[1] else "공식"
@@ -201,14 +201,14 @@ def _ds_counts(conn):
 
 def list_orgs(conn, status="", q=""):
     _need(conn)
-    rows = conn.execute("""SELECT o.org_id, o.org_nm, o.org_type_cd, o.parent_org_id, p.org_nm parent_nm, o.official_src_cd, o.official_src_key,
+    rows = conn.execute("""SELECT o.org_id, o.org_cd, o.org_nm, o.org_type_cd, o.found_type_cd, o.parent_org_id, p.org_nm parent_nm, o.official_src_cd, o.official_src_key,
                                   o.confirmed_by, o.confirmed_dt, o.is_active, o.successor_org_id, s.org_nm successor_nm,
                                   coalesce((SELECT array_agg(n.org_nm || '|' || n.name_type_cd ORDER BY n.name_type_cd, n.org_nm)
                                             FROM cmm.org_name n WHERE n.org_id = o.org_id AND n.org_nm <> o.org_nm), '{}') names,
                                   (SELECT name_type_cd FROM cmm.org_name n WHERE n.org_id = o.org_id AND n.org_nm = o.org_nm) own_type
                            FROM cmm.organization o LEFT JOIN cmm.organization p ON p.org_id = o.parent_org_id
                            LEFT JOIN cmm.organization s ON s.org_id = o.successor_org_id
-                           ORDER BY (o.confirmed_dt IS NULL AND o.is_active) DESC, o.org_nm""").fetchall()
+                           ORDER BY (o.confirmed_dt IS NULL AND o.is_active) DESC, o.org_cd""").fetchall()
     cnt = _ds_counts(conn)
     reg = {}
     if _has_registry(conn):
@@ -296,9 +296,30 @@ def _free_name(conn, name, keep_id, user):
         _audit(conn, r["org_id"], "org_nm", "수정", {"org_nm": r["org_nm"]}, {"org_nm": new}, f"이름 '{name}'을 기관 #{keep_id} 표기명으로 쓰기 위해 비켜 줌", user)
 
 
+FOUND = ["공공", "민간 비영리", "민간 영리"]
+
+
+def found_of(conn, org_type, parent_id, given):
+    """설립 구분 (12/3): 상위 기관이 있으면 상위 값 · 공공기관 → 공공 · 산업체 → 민간 영리 · 그 밖에는 관리자가 고른 값 (컨소시엄은 비워도 됨)"""
+    if parent_id:
+        p = conn.execute("SELECT found_type_cd FROM cmm.organization WHERE org_id=%s", (parent_id,)).fetchone()
+        if p and p["found_type_cd"]:
+            return p["found_type_cd"]
+    if org_type == "공공기관":
+        return "공공"
+    if org_type == "산업체":
+        return "민간 영리"
+    given = (given or "").strip() or None
+    if given and given not in FOUND:
+        raise OrgError("설립 구분이 올바르지 않습니다")
+    if not given and org_type != "컨소시엄":
+        raise OrgError("설립 구분을 고르세요 (공공 / 민간 비영리 / 민간 영리)")
+    return given
+
+
 def confirm(conn, org_id, b, user="관리자"):
     """표기명 · 공식명 · 근거를 정하고 '확정'. b: display_nm, official_nm, official_src_cd, official_src_key, basis_url, basis_file_nm,
-       org_type_cd, parent_org_id, aliases [{name, type}]"""
+       org_type_cd, found_type_cd, parent_org_id, aliases [{name, type}]"""
     _need(conn)
     o = conn.execute("SELECT * FROM cmm.organization WHERE org_id=%s", (org_id,)).fetchone()
     if not o or not o["is_active"]:
@@ -346,10 +367,12 @@ def confirm(conn, org_id, b, user="관리자"):
     par = b.get("parent_org_id") or None
     if par and int(par) == org_id:
         raise OrgError("자기 자신을 상위 기관으로 둘 수 없습니다")
-    after = dict(org_nm=disp, org_type_cd=b.get("org_type_cd") or o["org_type_cd"], parent_org_id=int(par) if par else None,
+    typ = b.get("org_type_cd") or o["org_type_cd"]
+    after = dict(org_nm=disp, org_type_cd=typ, found_type_cd=found_of(conn, typ, int(par) if par else None, b.get("found_type_cd") or o.get("found_type_cd")),
+                 parent_org_id=int(par) if par else None,
                  official_src_cd=src, official_src_key=(b.get("official_src_key") or "").strip() or None, basis_url=(b.get("basis_url") or "").strip() or None,
                  basis_file_nm=(b.get("basis_file_nm") or "").strip() or None, confirmed_by=user, confirmed_dt=date.today())
-    conn.execute("""UPDATE cmm.organization SET org_nm=%(org_nm)s, org_type_cd=%(org_type_cd)s, parent_org_id=%(parent_org_id)s,
+    conn.execute("""UPDATE cmm.organization SET org_nm=%(org_nm)s, org_type_cd=%(org_type_cd)s, found_type_cd=%(found_type_cd)s, parent_org_id=%(parent_org_id)s,
                     official_src_cd=%(official_src_cd)s, official_src_key=%(official_src_key)s, basis_url=%(basis_url)s, basis_file_nm=%(basis_file_nm)s,
                     confirmed_by=%(confirmed_by)s, confirmed_dt=%(confirmed_dt)s, updated_at=now(), updated_by=%(confirmed_by)s
                     WHERE org_id=%(id)s""", dict(after, id=org_id))

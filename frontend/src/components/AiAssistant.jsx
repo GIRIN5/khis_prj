@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { askStream } from "../api";
 import { go } from "../router";
 import { Icon, Spinner } from "./ui";
-import { Linkified } from "./Catalog";
+import { Linkified, openPaperUrl } from "./Catalog";
 
 export default function AiAssistant() {
   const [open, setOpen] = useState(false);
@@ -35,7 +35,7 @@ export default function AiAssistant() {
           <div className="cb" ref={box}>
             {msgs.map((m, i) => (
               <div key={i} className={`msg ${m.who === "me" ? "me" : ""}`}>
-                {m.r ? <Linkified text={m.text} datasets={m.r.datasets} papers={[...m.r.linked_papers, ...m.r.papers]} onPaper={(id) => go(`/paper/${encodeURIComponent(id)}`)} /> : m.text}
+                {m.r ? <Linkified text={m.text} datasets={m.r.datasets} papers={[...m.r.linked_papers, ...m.r.papers]} onPaper={(id) => openPaperUrl(id)} /> : m.text}
                 {m.live && (m.text ? <span className="type-caret" /> : <><Spinner ai /> 찾는 중…</>)}
                 {m.r?.datasets?.length > 0 && (
                   <div style={{ marginTop: 8 }}>

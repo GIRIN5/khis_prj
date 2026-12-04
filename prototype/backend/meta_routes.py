@@ -386,7 +386,7 @@ def org_detail(org_id: int, conn=Depends(_db)):
         _org_err(e)
     if not r:
         raise HTTPException(404)
-    r["all_orgs"] = conn.execute("SELECT org_id, org_nm FROM cmm.organization WHERE is_active AND org_id <> %s ORDER BY org_nm",
+    r["all_orgs"] = conn.execute("SELECT org_id, org_nm, found_type_cd FROM cmm.organization WHERE is_active AND org_id <> %s ORDER BY org_nm",
                                  (org_id,)).fetchall()
     return r
 

@@ -41,8 +41,8 @@ def main():
     # 1) 의정원 판정으로 검증
     best = {}
     for r in conn.execute("""SELECT o.offering_cd, p.source_key pmid, dp.verdict_cd v, coalesce(p.title,'') t, coalesce(p.abstract_txt,'') ab
-                             FROM rsch.dataset_publication dp JOIN rsch.publication p USING (pub_id) JOIN meta.offering o USING (dataset_id)
-                             WHERE p.source_cd = 'PUBMED'"""):
+                             FROM rsch.dataset_document dp JOIN rsch.document p USING (document_id) JOIN meta.offering o USING (dataset_id)
+                             WHERE p.source_cd = 'PUBMED' AND dp.judged_by_cd = '의정원'"""):     # 12/4 v0.3 테이블
         code = off2code.get(r["offering_cd"])
         if code and ((code, r["pmid"]) not in best or r["v"] == "확인"):
             best[(code, r["pmid"])] = r

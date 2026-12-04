@@ -20,12 +20,13 @@ from backend.services import metadata as M
 
 from backend.services import search as SR
 from backend.services import papers as P
+from backend.services import related as RL
 from backend.core.db import read_db, write_conn
 from backend.api.detail_extra import _event, _split
 
-router = APIRouter(prefix="/api/v1", tags=["검색 API v1"])
+router = APIRouter(prefix="/api/web", tags=["웹 화면용 검색 API"])   # 12/3: /api/v1 은 API 정의서(KHIS_META-SD-22) 모양으로 따로 — backend/api/spec_v1.py
 
-SORTS = {"relevance": "관련도", "recent": "최신", "name": "이름", "views": "조회", "papers": "활용 논문"}   # papers 는 설명서 4종에 더한 것
+SORTS = {"relevance": "정확도", "views": "조회수", "latest": "최신"}   # 12/02 의정원 회신: 정확도(기본) · 조회수 · 최신순
 MAX_Q = 100
 
 
@@ -33,16 +34,42 @@ def _kw(s):
     return [x.strip() for x in (s or "").split(",") if x.strip()]
 
 
+# 카드 '요약 설명' (C-14) — 설명(dct:description) 앞부분을 다듬어 120자 안쪽으로 (11/30 가안)
+# 카드에 이미 있는 말(데이터명 · 기관 · 수집기간 · 환자 수 · 테이블 수)을 되풀이하는 틀 문장과 '제공기관:' 줄은 뺌. 남는 게 너무 짧으면 None
+_SUM_DROP = [r"본\s*데이터셋은\s*「[^」]*」\s*입니다\.?", r"[^.]*를\s*통해\s*[^.]*구축\s*·?\s*제공합니다\.?",
+             r"데이터\s*수집\s*기간은.*?입니다\.?", r"[^.]*\d+\s*개\s*데이터셋을\s*포함합니다\.?", r"\([^)]*(검수|확인\s*필요|추정치)[^)]*\)", r"환자\s*[\d,]+\s*명\s*,?\s*총[^.]*구성됩니다\.?",
+             r"\(\s*용량[^)]*\)", r"테이블명\s*[A-Z0-9_]+"]
+
+
+def _summary(desc, limit=120):
+    if not desc:
+        return None
+    lines = [ln.strip(" ·•-\t") for ln in str(desc).splitlines()]
+    t = " ".join(ln for ln in lines if ln and not re.match(r"^(제공\s*기관|기관명|데이터명)\s*[:：]", ln))
+    for pat in _SUM_DROP:
+        t = re.sub(pat, " ", t)
+    t = re.sub(r"\s+", " ", t).strip(" ,.")
+    if len(t) < 20:
+        return None
+    if len(t) > limit:
+        cut = t[:limit]
+        end = max(cut.rfind(". "), cut.rfind("다."))
+        t = cut[:end + (2 if cut[end:end + 2] == "다." else 1)] if end > limit * 0.5 else cut.rsplit(" ", 1)[0] + "…"
+    elif not t.endswith((".", "…")):
+        t += "."
+    return t
+
+
 def _card(r):
     return {
         "dataset_id": r["dataset_id"], "offering_id": r["offering_id"], "offering_code": r["offering_cd"],
         "title": r["title"], "organization": r["org_name"], "catalog": r.get("catalog_title"), "channel": r["channel"],
         "provider_type": r["provider_type"], "category": r["category"],
-        "description": r["description"], "keywords": _kw(r["keywords"]), "themes": r["themes"] or [],
+        "description": r["description"], "summary": _summary(r["description"]), "keywords": _kw(r["keywords"]), "themes": r["themes"] or [],
         "period": {"start_year": r["temporal_start"], "end_year": r["temporal_end"], "text": r["period_txt"]},
         "updated": r.get("updated_norm"), "persons": r["persons"], "records": r["records"],
         "apply_type": r["access_type"], "table_count": r["table_cnt"], "paper_count": r["paper_cnt"] or 0,
-        "view_count": r["view_cnt"] or 0, "same_data_count": r["same_data_cnt"],
+        "paper_reviewed_count": r.get("paper_reviewed_cnt") or 0, "view_count": r["view_cnt"] or 0, "same_data_count": r["same_data_cnt"],
         "score": r.get("score"), "matched_fields": r.get("matched"),
     }
 
@@ -60,8 +87,9 @@ def search(q: str = "", category: str = "", topic: str = "", org: str = "", chan
     if len(q) > MAX_Q:
         raise HTTPException(422, f"검색어는 {MAX_Q}자 이내로 입력해 주세요")
     # 검색어·조건이 모두 없으면 전체 목록 (11/24 담당자 결정 — 설명서 4쪽 '빈 검색어 오류 안내'와 다름, 자료 수정 요청 대상)
+    sort = {"recent": "latest"}.get(sort, sort)
     if sort not in SORTS:
-        raise HTTPException(422, "정렬은 relevance · recent · name · views · papers 중 하나입니다")
+        raise HTTPException(422, "정렬은 relevance · views · latest 중 하나입니다")
     if q:
         with write_conn() as w:            # 조회는 대기 DB, 이용 기록만 주 DB (A4 설명서 4쪽)
             _event(w, "SEARCH", None, q[:500])
@@ -132,6 +160,69 @@ def _full_meta(conn, d, v, stat, base_url):
     return [{"class": c, "label": M.CLASS_KO.get(c, c), "items": by[c]} for c in M.CLASS_ORDER if c in by]
 
 
+# 상세 화면 '데이터셋 상세 정보' — 연구자(이용자)에게 도움이 되는 항목만 골라 이용자 말로 묶음 (11/30)
+# HealthDCAT-KR 원 항목(55개)·표준 코드·필수 여부는 내부(관리자 화면·DB)에만 둠. 값 없는 행은 보내지 않음.
+# 수집 기간·대상자 수·갱신 주기·개요·키워드·기관명·데이터명은 화면 위쪽에 따로 있으므로 여기서 뺌
+INFO_GROUPS = [   # (묶음, [(속성 코드, 이용자용 이름)]) — 연구자가 묻는 순서: 누구의 데이터 → 무엇이 들어 있나 → 쓸 수 있나 → 누구에게 묻나 (11/30 개편)
+    ("대상과 규모", [("DS_POPULATIONCOVERAGE", "대상"), ("@PERSONS", "대상자 수"), ("DS_TEMPORAL", "수집 기간"), ("DS_NUMBEROFRECORDS", "전체 행(레코드) 수"), ("@AGE", "연령 범위"),
+                    ("DS_SPATIAL", "지역 범위"), ("DS_THEME", "주제"), ("DS_HEALTHTHEME", "보건의료 주제")]),
+    # '데이터 구성'(코딩 체계 · 코드 값 · 파일 형식 · 샘플 정보)은 뺌 (12/1): 앞의 셋은 값 있는 데이터 0건, 샘플 정보는 주소 · 설명 · 파일 이름이 섞여 이용자에게 의미 없음.
+    #   DB 값은 그대로 두고, 코딩 체계 · 코드 값 · 형식은 'HealthDCAT-KR 전체'(standard[])에 계속 나옴. 기관 메타데이터가 채워지면 다시 살릴 것
+    ("이용 조건과 신청", [("DS_ACCESSRIGHTS", "접근 조건"), ("DS_HASPERSONALDATA", "개인정보 포함"), ("DIST_DESCRIPTION", "제공 방식"),
+                        ("DIST_LICENSE", "라이선스"), ("DS_RETENTIONPERIOD", "보관 기간"), ("DS_HASLEGALBASIS", "법적 근거"),
+                        ("@CHANNEL", "신청 창구"), ("@GUIDE", "신청 절차"), ("DIST_ACCESSURL", "신청 주소")]),
+    ("API 제공", [("SVC_TITLE", "서비스명"), ("SVC_ENDPOINTURL", "API 주소"), ("SVC_ENDPOINTDESCRIPTION", "사용 설명")]),
+    ("관리와 문의", [("DS_PUBLISHER", "발행 기관"), ("DS_PUBLISHER_MANAGER", "관리 기관"), ("DS_CONTACTPOINT", "담당자 연락처"),
+                    ("HDP_LAST_UPDATE", "최종 업데이트"), ("DS_HASQUALITYANNOTATION", "품질 정보"), ("CAT_TITLE", "자료집"),
+                    ("CAT_HOMEPAGE", "자료집 홈페이지"), ("REC_MODIFIED", "정보 수정일")]),
+]
+# 비고(HDP_NOTE)는 담당자 작업 메모('[확인필요] …')가 들어 있어 이용자 화면에 내보내지 않음
+
+
+def _table_chips(lines):
+    """'간암_환자_건강정보(LVCN_PT_HLINF) · 59개 컬럼' 줄들 → 칩 이름 ['환자 건강정보', …] (모든 줄에 같은 앞말 '간암_'은 뗌)"""
+    names = [re.split(r"[(·]", ln)[0].strip() for ln in lines if ln.strip()]
+    names = [n for n in names if n]
+    if len(names) > 1:
+        first = names[0].split("_")[0] + "_"
+        if all(n.startswith(first) for n in names):
+            names = [n[len(first):] for n in names]
+    return [n.replace("_", " ") for n in names]
+
+
+def _info(groups, access=None):
+    vals = {i["attr_code"]: [x["value"] for x in i["values"] if x["value"] not in (None, "")] for g in groups for i in g["items"]}
+    lo, hi = (vals.get("DS_MINTYPICALAGE") or [None])[0], (vals.get("DS_MAXTYPICALAGE") or [None])[0]
+    vals["@AGE"] = [f"{lo}~{hi}세" if lo and hi else f"{lo}세 이상" if lo else f"{hi}세 이하"] if lo or hi else []
+    access = access or {}
+    # 대상자 수 (12/1): 위쪽 숫자 칸과 같은 값(검색 문서 persons) — 그게 없으면 HealthDCAT-KR '고유 개인 수', 그것도 없으면 데이터 리스트 '환자 수'(확장 항목)에서 숫자만
+    n = (access or {}).get("persons") or next((x for x in (vals.get("DS_NUMBEROFUNIQUEINDIVIDUALS") or []) if x), None)
+    if n is None:
+        t = re.sub(r"[,\s명]", "", str((vals.get("HDP_PATIENT_TXT") or [""])[0]))
+        n = t if t.isdigit() else None
+    try:
+        vals["@PERSONS"] = [f"{int(float(str(n).replace(',', ''))):,}명"] if n not in (None, "") else []
+    except ValueError:
+        vals["@PERSONS"] = []
+    vals["@CHANNEL"] = [access["apply_channel"]] if access.get("apply_channel") else []
+    vals["@GUIDE"] = [access["apply_guide"]] if access.get("apply_guide") else []
+    out = []
+    for name, rows in INFO_GROUPS:
+        items = [{"label": lb, "values": vals.get(code) or []} for code, lb in rows]
+        g = {"group": name, "items": [i for i in items if i["values"]]}
+        # 제공 테이블 칩은 뺌 (12/1) — 이용자에게 필요 없고 실제 데이터에선 거의 비어 있음
+        if g["items"]:
+            out.append(g)
+    return out
+
+
+def _meta_val(groups, code):
+    for g in groups:
+        for i in g["items"]:
+            if i["attr_code"] == code:
+                return next((x["value"] for x in i["values"] if x["value"] not in (None, "")), None)
+
+
 # ------------------------------------------------------------------ API-02 상세
 @router.get("/datasets/{dataset_id}")
 def detail(dataset_id: int, offering_id: int | None = None, version_id: int | None = None, conn=Depends(read_db)):
@@ -153,12 +244,8 @@ def detail(dataset_id: int, offering_id: int | None = None, version_id: int | No
                            FROM srch.search_doc WHERE dataset_id=%s""", (dataset_id,)).fetchone()
     pc = P.dataset_paper_counts(conn, dataset_id)
     base_url = (conn.execute("SELECT homepage_url FROM meta.catalog WHERE catalog_id=%s", (v.get("catalog_id"),)).fetchone() or {}).get("homepage_url")
-    related = conn.execute("""SELECT DISTINCT ON (s.dataset_id) s.dataset_id, s.offering_id, s.title, s.org_nm, s.paper_cnt
-                              FROM srch.search_doc s JOIN meta.dataset x ON x.dataset_id = s.dataset_id
-                              WHERE s.org_id = (SELECT org_id FROM srch.search_doc WHERE dataset_id=%s LIMIT 1)
-                                AND s.dataset_id <> %s AND x.parent_dataset_id IS NULL AND x.dataset_id IS DISTINCT FROM %s
-                              ORDER BY s.dataset_id""", (dataset_id, dataset_id, d["parent_dataset_id"])).fetchall()
-    related = sorted(related, key=lambda r: -(r["paper_cnt"] or 0))[:3]
+    related = RL.related(conn, v["offering_id"]) if v.get("offering_id") else []     # 메타데이터가 비슷한 데이터 (12/3, 예전: 같은 기관)
+    groups = _full_meta(conn, d, v, stat, base_url)
     return {
         **(_card(card) if card else {"dataset_id": dataset_id, "offering_id": v.get("offering_id"), "title": v["title"]}),
         "kind": v["dataset_kind"],
@@ -183,14 +270,12 @@ def detail(dataset_id: int, offering_id: int | None = None, version_id: int | No
                                       "code_link_method": e["code_link_method"], "provided": e["provide_yn"] == "제공"}
                                      for e in t.get("elements") or []]} for t in v.get("tables") or []],
         },
-        "metadata": [{"class": g["class"], "label": g["label"],
-                      "items": [{"attribute_id": i["attribute_id"], "code": i["attr_code"], "label": i["label"], "rdf": i["rdf"],
-                                 "requirement": i["requirement"], "code_set_id": i["code_set_id"], "store": i["store"],
-                                 "empty_text": i["empty_text"],
-                                 # 값만 공개 (11/26) — 채움 상태·값 출처·근거 파일·비운 사유 같은 내부 작업 정보는 관리자 API 에서만. 값이 없으면 values=[]
-                                 "values": [{"seq": x["value_seq"], "value": x["value"], "code": x["code"]}
-                                            for x in i["values"] if x["value"] not in (None, "")]} for i in g["items"]]}
-                     for g in _full_meta(conn, d, v, stat, base_url)],
+        "update_cycle": _meta_val(groups, "HDP_UPDATE_CYCLE"),
+        "info": _info(groups, {"apply_channel": o.get("apply_channel_nm"), "apply_guide": o.get("apply_txt"), "persons": (card or {}).get("persons")}),
+        "purpose": _meta_val(groups, "DS_HASPURPOSE"),     # 구축 목적 — 화면은 개요 아래에          # 이용자용 상세 정보 (HealthDCAT-KR 전체 항목은 관리자 API)
+        # HealthDCAT-KR 전체 항목 — 화면 맨 아래 '전체 항목 보기'(접힘)용. 항목명 · 값만 (표준 코드 · 필수 여부 · 순번은 내부용) 11/30 가안
+        "standard": [{"group": g["label"], "items": [{"label": i["label"], "values": [x["value"] for x in i["values"] if x["value"] not in (None, "")],
+                                                     "empty": i.get("empty_text") or "-"} for i in g["items"]]} for g in groups if g["class"] != "포털확장"],
         "version": {"version_id": v["dataset_version_id"], "seq": v["version_seq"], "status": v["status"],
                     "is_current": v["dataset_version_id"] == d["current_version_id"],
                     "list": conn.execute("""SELECT dataset_version_id version_id, version_no seq, status_cd status, valid_from_at valid_from,
@@ -293,3 +378,35 @@ def stats(conn=Depends(read_db)):
     return {"datasets": s["datasets"], "by_provider_type": {"결합": s["combined"], "공통": s["common"]},
             "organizations": s["organizations"], "papers": p["papers"], "papers_reviewed": p["reviewed"],
             "datasets_unique": extra["uniq"], "as_of": s["as_of"]}   # 연구자 수는 회원 수로 오해될 수 있어 제외 (11/26)
+
+
+# ------------------------------------------------------------------ 대화형 AI 근거용 요약 (12/1)
+_AI_LABELS = ("대상", "연령 범위", "지역 범위", "주제", "보건의료 주제", "전체 행(레코드) 수", "코딩 체계", "파일 형식",
+              "접근 조건", "개인정보 포함", "제공 방식", "신청 창구", "신청 절차", "최종 업데이트", "자료집")
+
+
+def ai_facts(conn, dataset_id, offering_id=None):
+    """AI 답변 설명을 채울 사실 묶음 — 상세 화면 '주요 항목'과 같은 값에서 연락처 · URL을 뺀 것. 조회수는 올리지 않음"""
+    d = conn.execute("SELECT * FROM meta.dataset WHERE dataset_id=%s AND lifecycle_cd='운영'", (dataset_id,)).fetchone()
+    if not d or not d["current_version_id"]:
+        return ""
+    v = M.version_detail(conn, d["current_version_id"], offering_id=offering_id)
+    if not v:
+        return ""
+    o = v.get("offering") or {}
+    groups = _full_meta(conn, d, v, {"view_cnt": 0, "apply_cnt": 0}, None)
+    parts = []
+    for g in _info(groups, {"apply_channel": o.get("apply_channel_nm"), "apply_guide": o.get("apply_txt")}):
+        for i in g["items"]:
+            if i["label"] in _AI_LABELS:
+                val = re.sub(r"https?://\S+|\S+@\S+", "", " / ".join(i["values"]))
+                val = re.sub(r"\s+", " ", val).strip()[:220]
+                parts.append(i["label"] + ": " + val)
+    if not any(p.startswith("포함 테이블") for p in parts):
+        names = [t.get("table_name_ko") or t.get("table_name") for t in v.get("tables") or []]
+        if len([n for n in names if n]) >= 2:
+            parts.append("포함 테이블: " + ", ".join(n for n in names if n)[:300])
+    purpose = _meta_val(groups, "DS_HASPURPOSE")
+    if purpose:
+        parts.append("구축 목적: " + re.sub(r"\s+", " ", purpose)[:200])
+    return " | ".join(parts)

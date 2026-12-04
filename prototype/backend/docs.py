@@ -208,7 +208,7 @@ def section_prompt(doc_type, template, sec, ctx, refs, examples, fixed, instruct
         "작성할 섹션": {"제목": sec["title"], "작성 지침": sec.get("guide")},
         "자료": {k: v for k, v in ctx.items() if k != "신청 유형"},
         "참고 문헌": [{"번호": i + 1, "유형": r.get("doc_type"), "제목": r["title"], "출처": r.get("journal") or r.get("org") or r["source"],
-                    "연도": r.get("pub_year"), "요약": (r.get("abstract") or r.get("summary_ko") or "")[:500]} for i, r in enumerate(refs)],
+                    "연도": r.get("pub_year"), "요약": (r.get("abstract") or r.get("ai_summary") or "")[:500]} for i, r in enumerate(refs)],
     }
     if fixed and fixed.get("type") == "table":
         body["이 섹션에 붙는 표"] = {"제목": fixed["caption"], "열": fixed["columns"], "행": fixed["rows"]}

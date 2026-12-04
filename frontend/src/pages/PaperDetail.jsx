@@ -33,7 +33,7 @@ export default function PaperDetail({ route }) {
   });
   const mine = pick != null ? new Set(au.find((x) => x.seq === pick)?.nums || []) : null;
   const bib = [a.volume && `${a.volume}권`, a.issue && `${a.issue}호`, a.pages].filter(Boolean).join(" ");
-  const ids = [!kci && ["PMID", a.pmid], kci && ["KCI", a.pmid], a.pmcid && ["PMCID", a.pmcid], a.doi && ["DOI", a.doi]].filter(Boolean);
+  const ids = [a.doi && ["DOI", a.doi]].filter(Boolean);   // PMID·PMCID·KCI 번호는 한쪽 출처에만 있으므로 표시 안 함 — PubMed·KCI 같은 방식 (11/30)
   const mesh = a.mesh || [];
   return (
     <>

@@ -5,7 +5,7 @@
 
 하는 일 (관리자 › 기관 관리 화면의 '합치기' · '확정'을 여러 줄 한꺼번에 — 같은 함수 backend.services.orgs 사용)
   1. 조치 = 합치기 : '지금 기관'을 '합칠 기관'에 합침 (데이터셋·값은 옮겨지고 이름은 그 기관의 다른 이름으로 남음 · 지우지 않음)
-  2. 조치 = 확정   : 표기명 · 공식 기록(기준 출처 + 출처 코드) · 근거 URL · 유형 · 상위 기관 · 다른 이름 기록, 확인자 · 확인일 남김
+  2. 조치 = 확정   : 표기명 · 공식 기록(기준 출처 + 출처 코드) · 근거 URL · 유형 · 설립 구분 · 상위 기관 · 다른 이름 기록, 확인자 · 확인일 남김
      공식 이름은 엑셀 칸이 아니라 공식 기관 목록(cmm.org_registry)에서 출처 코드로 가져옴
   보류 · 확정 칸이 Y 가 아닌 줄은 건너뜀. 한 줄이라도 오류면 전체를 되돌림 (반영 안 됨)
 """
@@ -60,7 +60,7 @@ def main(apply=False):
                 al = [{"name": a.split(":", 1)[-1].strip(), "type": a.split(":", 1)[0].strip() if ":" in a else "표기변형"}
                       for a in str(d.get("다른 이름 추가") or "").split(";") if a.strip()]
                 b = dict(display_nm=d["표기명 (화면 이름)"], official_src_cd=d.get("기준 출처") or "사람 판단", official_src_key=d.get("출처 코드"),
-                         basis_url=d.get("근거 URL"), org_type_cd=d.get("유형"), parent_org_id=_i(d.get("상위 기관 org_id")), aliases=al)
+                         basis_url=d.get("근거 URL"), org_type_cd=d.get("유형"), found_type_cd=d.get("설립 구분"), parent_org_id=_i(d.get("상위 기관 org_id")), aliases=al)
                 r = OG.confirm(c, oid, b, user=d.get("확인자") or "기관 일괄 확정")
                 if r["renamed"]:
                     ds.update(OG.datasets_of(c, [oid]))

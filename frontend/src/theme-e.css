@@ -297,3 +297,169 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 17
 .ai-chat-input .go { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; display: grid; place-items: center; cursor: pointer; }
 .ai-chat-input .go:disabled { opacity: .4; cursor: default; }
 .ai-chat-input .go svg { width: 18px; height: 18px; }
+
+/* 대화형 AI 답변 — 요약 · 데이터셋별 블록 (11/30, 가시성) */
+.ai-sum { background: #fff; border-left: 4px solid var(--accent); border-radius: 10px; padding: 12px 16px; font-weight: 600; line-height: 1.7; color: var(--ink); }
+.ai-item { padding: 14px 4px 12px; border-bottom: 1px solid #E1E6EE; }
+.ai-item:last-of-type { border-bottom: 0; }
+.ai-item .t { display: flex; gap: 8px; align-items: center; font-size: 16px; font-weight: 800; color: var(--ink); }
+.ai-item .t a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.ai-item .m { font-size: 12.5px; color: var(--muted); margin: 4px 0 6px; }
+.ai-item .d { line-height: 1.75; font-size: 14.5px; color: var(--text-2); }
+
+/* 상세 — HealthDCAT-KR 전체 항목(접힘) 11/30 가안 */
+.std-all { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 14px; }
+.std-all > summary { cursor: pointer; font-weight: 700; color: var(--primary); font-size: 14px; }
+.std-all[open] > summary { margin-bottom: 4px; }
+
+/* ===== 명도 단계 정리 (11/30) — 바깥(가장 진함) → 시트 → 카드(가장 밝음), 모두 같은 푸른 계열 =====
+   바깥 #F0F6FD · 시트 #F7FAFE · 카드 #FFFFFF. 회색(무채색)을 쓰지 않아 탁해 보이지 않게, 경계는 굵은 선 대신 옅은 푸른 그림자로 */
+:root { --frame: #E6EDF7; --bg: #E6EDF7; --sheet: #F6F9FD; --tint: #E7EFFA; --surface-2: #EEF3FA; --line-soft: #D8E2EF;
+        --lift: 0 1px 2px rgba(28, 52, 92, .05), 0 8px 22px -10px rgba(28, 52, 92, .18); }
+/* 명도 차이: 바깥 E6EDF7 < 시트 F6F9FD > 강조 판(홈 첫 화면) E7EFFA < 카드 FFFFFF — 단계마다 눈에 띄는 차이를 둠 */
+body, .app { background: var(--frame); }
+.hero-in.hero-2col { background: linear-gradient(135deg, #E3EDFA 0%, #EEF4FC 100%); border: 1px solid #DCE6F3; }
+.hero-2col .sinput, .hero-2col .stabs button:not(.on), .hot a { background: #fff; }
+.sheet { background: var(--sheet); }
+.hdr { background: rgba(246, 249, 253, .94); }
+.sbar, .dhero { background: transparent; border-bottom: 0; }
+.sheet > .content, .content { background: transparent; }
+/* 카드류 = 가장 밝은 층 */
+.content .card, .content .dcard, .content .facets, .content .kpi, .content .res-card, .content .side-card,
+.content .rel-card, .content .ai-a .bubble, .content .ai-ans, .hero-side {
+  background: #fff; border: 1px solid var(--line-soft); box-shadow: var(--lift); }
+.content .facets .fh { background: #fff; border-bottom-color: var(--line-soft); }
+.content .dcard:hover, .content .res-card:hover, .content .rel-card:hover, .content .kpi-link:hover {
+  border-color: #B9CBE4; box-shadow: 0 1px 2px rgba(28, 52, 92, .05), 0 10px 24px -10px rgba(28, 52, 92, .20); }
+/* 시트 위에 바로 놓이는 작은 요소도 흰색으로 띄움 */
+.dfacts > * { background: #fff; border: 1px solid var(--line-soft); box-shadow: var(--lift); }
+.sbar .stabs { background: #E8EFF8; }
+.sbar .sinput { border-color: var(--line-soft); box-shadow: var(--lift); }
+/* 흰 카드 안쪽은 아주 옅은 푸른 면으로 한 단계 낮춤 */
+.content .ai-a .bubble .ref-card { background: var(--surface-2); }
+.content .ai-a .bubble .ai-sum { background: var(--surface-2); }
+.content .ai-chat-input { border-color: var(--line-soft); box-shadow: var(--lift); }
+
+/* 표형 결과 (11/30) — 의정원 프로토타입 '표로 보기' 열 구성, 촘촘하게 */
+.ds-table { background: #fff; border: 1px solid var(--line-soft); border-radius: 20px; box-shadow: var(--lift); overflow: hidden; }
+.ds-table table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ds-table th { background: var(--surface-2); color: var(--text-2); font-weight: 600; font-size: 13px; text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+.ds-table td { padding: 11px 14px; border-bottom: 1px solid #EDF1F7; vertical-align: middle; color: var(--text-2); }
+.ds-table tbody tr { cursor: pointer; }
+.ds-table tbody tr:hover { background: #F6F9FE; }
+.ds-table tbody tr:last-child td { border-bottom: 0; }
+.ds-table td.t a { color: var(--ink); font-weight: 700; }
+.ds-table tbody tr:hover td.t a { color: var(--primary); text-decoration: underline; }
+.ds-table td.kw { color: var(--muted); font-size: 13px; max-width: 240px; }
+.ds-table td.kw span { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.ds-table td.nowrap { white-space: nowrap; }
+
+/* 상세 정보 — 포함 정보 칩 · 구축 목적 (11/30) */
+.info-note { font-size: 12.5px; font-weight: 500; color: var(--muted); margin-left: 8px; }
+.info-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.info-chips .tagchip { font-size: 13px; padding: 4px 12px; }
+.purpose { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 14px; line-height: 1.75; color: var(--text-2); }
+.purpose b { display: block; font-size: 13px; color: var(--ink); margin-bottom: 4px; }
+
+/* 상세 — 섹션 배지 · 논문 목록 (11/30) */
+.sec-badge { display: inline-block; font-size: 12px; font-weight: 700; color: var(--primary); background: var(--surface-2); border-radius: 100px; padding: 4px 12px; margin-bottom: 10px; }
+#papers h3 .cnt { margin-left: 8px; font-size: 15px; font-weight: 700; color: var(--primary); }
+.plist { display: flex; flex-direction: column; }
+.prow { padding: 16px 4px; border-bottom: 1px solid #EDF1F7; cursor: pointer; }
+.prow:last-child { border-bottom: 0; }
+.prow:hover .pt { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+.prow .pt { font-size: 15.5px; font-weight: 700; color: var(--ink); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.prow .pm { margin-top: 6px; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.prow .pm .src { font-size: 11.5px; font-weight: 700; color: var(--primary); background: var(--surface-2); border-radius: 6px; padding: 1px 7px; }
+.prow .ps { margin-top: 6px; font-size: 14px; color: var(--text-2); line-height: 1.65; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.prow .pw { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.prow .pw a { margin-left: 6px; color: var(--text-2); font-weight: 600; cursor: pointer; }
+.prow .pw a:hover { color: var(--primary); text-decoration: underline; }
+
+/* 결과 카드 아랫줄 — '이름 값' 형태 (11/30) */
+.dcard2 .meta2 { gap: 18px; color: var(--muted); }
+.dcard2 .meta2 b { color: var(--text); font-weight: 700; margin-left: 2px; }
+.dcard2 .meta2 .pp b { color: var(--primary); }
+
+/* 결과 카드 요약 설명 (C-14, 11/30 가안) — 2줄까지 */
+.dcard2 .dsum { margin-top: 10px; font-size: 14px; color: var(--text-2); line-height: 1.65; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* 상세 화면 여백 (11/30) — 상단 숫자 칸 ↔ 개요, 마지막 카드 ↔ 하단 영역 간격 축소 */
+.dhero-in { padding-bottom: 20px; }
+.dhero + .content { padding-top: 4px; padding-bottom: 40px; }
+
+/* 상세 정보 표 (12/1) — 항목명 칸 색 채움 없이, 글자 굵기 · 색으로만 구분 */
+.info-tbl th { background: transparent; color: var(--ink); font-weight: 700; }
+.info-tbl td { color: var(--text-2); font-weight: 400; }
+
+/* 상세 정보 분류 제목 (12/1) — 아이콘 · 파란 글씨 · 굵게 */
+h4.ig-title { display: flex; align-items: center; gap: 6px; color: var(--primary); font-weight: 800; }
+h4.ig-title .ic { width: 17px; height: 17px; flex: none; }
+h4.ig-title .info-note { color: var(--muted); }
+h4.ig-title { background: var(--tint); padding: 8px 12px; border-radius: 8px; margin-bottom: 6px; }
+.info-tbl th, .info-tbl td { vertical-align: middle; }
+
+/* 항목명 칸 ↔ 값 칸 구분 (12/1) — 글자 높이만큼 짧은 세로선 */
+.info-tbl th { position: relative; }
+.info-tbl th::after { content: ""; position: absolute; right: 0; top: 50%; height: 14px; width: 1px; transform: translateY(-50%); background: #C5D2E3; }
+
+/* 상세 화면 카드 제목 (12/1) — 개요 · 상세 정보 · 논문을 같은 위상으로: 진한 글씨 18px. 분류 제목(파란 · 아이콘 · 옅은 바탕)과 구분 */
+.dlayout .card > h3 { font-size: 18px; font-weight: 700; color: var(--ink); margin-bottom: 14px; }
+
+/* 상세 화면 카드 제목 왼쪽 파란 선 (12/1) */
+.dlayout .card > h3 { position: relative; padding-left: 12px; }
+.dlayout .card > h3::before { content: ""; display: block; position: absolute; left: 0; top: 4px; bottom: 4px; width: 4px; height: auto; border-radius: 2px; background: var(--primary); }
+/* 상세 정보 제목 오른쪽: 표준 전체 항목 버튼 (12/1) */
+.dlayout .card > h3.h3-act { justify-content: space-between; flex-wrap: wrap; row-gap: 8px; }
+.std-btn { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--primary); background: #fff; border: 1px solid var(--line-soft); border-radius: 100px; padding: 6px 14px; cursor: pointer; }
+.std-btn:hover { background: var(--tint); }
+.std-btn .ic { width: 15px; height: 15px; }
+.std-all .std-h { font-weight: 700; font-size: 15px; color: var(--ink); }
+#std-all { scroll-margin-top: 110px; }
+
+/* 상세 정보 보기 전환 (12/1) — 주요 항목 | HealthDCAT-KR 전체 */
+.seg { display: inline-flex; background: var(--surface-2); border: 1px solid var(--line-soft); border-radius: 100px; padding: 3px; gap: 2px; }
+.seg button { border: 0; background: transparent; color: var(--text-2); font-size: 13px; font-weight: 600; padding: 6px 14px; border-radius: 100px; cursor: pointer; }
+.seg button.on { background: #fff; color: var(--primary); font-weight: 700; box-shadow: 0 1px 3px rgba(15, 42, 74, .12); }
+.seg button:not(.on):hover { color: var(--ink); }
+.std-all { margin-top: 0; border-top: 0; padding-top: 0; }
+.hot a .n { color: var(--muted); font-weight: 500; font-size: .9em; margin-left: 2px; }
+.ai-chat-head { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.ai-chat-head .newchat { gap: 6px; }
+/* 12/1 검색 화면 여백 축소: 검색창↔경로, 더 보기↔푸터 */
+.sbar .sbar-in { padding-bottom: 14px; }
+.sbar + .content { padding-top: 8px; padding-bottom: 40px; }
+@media (max-width: 900px) { .sbar + .content { padding-top: 6px; padding-bottom: 32px; } }
+/* 12/1 키워드 칩: 마우스 올리면 강조, 누르면 그 키워드로 데이터셋 검색 */
+.tagchip.kwlink { cursor: pointer; text-decoration: none; border: 1px solid transparent; transition: background .15s, color .15s, border-color .15s; }
+.tagchip.kwlink:hover { background: #D9E4F4; color: var(--accent); border-color: rgba(38, 61, 107, .28); }
+.tagchip.kwlink:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 12/1 연구정보 논문 칸: 논문 하나 = 배경 있는 칸 하나 (의정원 프로토타입 방식) */
+.plist2 { display: flex; flex-direction: column; gap: 10px; }
+.pcard.pcard2 { background: #F4F7FC; border: 1px solid #E3EAF4; border-radius: 12px; padding: 14px 18px; border-bottom: 1px solid #E3EAF4; }
+.pcard.pcard2:hover { border-color: #C9D6EA; }
+.pcard2 .pt { font-size: 15px; line-height: 1.45; }
+.pcard2 .pt a { color: var(--ink); text-decoration: none; }
+.pcard2 .pt a:hover { color: var(--accent); text-decoration: underline; }
+.pcard2 .pt2 { color: var(--text-2); font-size: 13px; margin-top: 2px; }
+.pcard2 .ps { margin: 6px 0 4px; }
+.pcard2 .pm { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.pcard2 .au { color: var(--text-2); }
+.pcard2 .au .aff { color: var(--muted); }
+.pcard2 .au-link { color: var(--text-2); cursor: pointer; text-decoration: none; border-bottom: 1px dotted currentColor; }
+.pcard2 .au-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.pcard2 .pd { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.pcard2 .pd .ds { color: var(--accent); font-weight: 600; cursor: pointer; }
+.pcard2 .pd .ds:hover { text-decoration: underline; }
+/* 연구자 팝업 */
+.rs-pop { position: relative; text-align: left; background: #fff; width: min(760px, 94vw); max-height: 86vh; overflow-y: auto; border-radius: 16px; padding: 24px 26px; box-shadow: var(--shadow-lg, 0 20px 50px rgba(0,0,0,.2)); }
+.rs-pop .x-btn { position: absolute; top: 14px; right: 16px; }
+.rs-pop .rs-name { font-size: 20px; font-weight: 700; color: var(--ink); }
+.rs-pop .rs-name .orcid { font-size: 12px; font-weight: 500; margin-left: 8px; }
+.rs-pop .rs-stat { margin: 10px 0 4px; color: var(--text-2); }
+.rs-pop .rs-stat b { font-size: 18px; color: var(--accent); margin-right: 2px; }
+.rs-pop h4 { margin: 16px 0 8px; }
+.rs-pop .rs-ds { display: flex; flex-wrap: wrap; gap: 6px; }
+.rs-pop .rs-ds a { background: #EEF3FA; border-radius: 100px; padding: 4px 12px; font-size: 13px; color: var(--accent); cursor: pointer; text-decoration: none; }
+.rs-pop .rs-ds a span { color: var(--muted); margin-left: 4px; }

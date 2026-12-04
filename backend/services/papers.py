@@ -48,10 +48,10 @@ def english_terms(conn, q):
 def _authors(conn, pmids):
     """저자: 게시 대상 문서(rsch.document_author) 우선, 없으면 PubMed 원본(pmd.pm_author)"""
     out = {}
-    for r in conn.execute("""SELECT p.source_key pmid, a.author_no, a.full_nm nm, a.affiliation_txt aff FROM rsch.document p
+    for r in conn.execute("""SELECT p.source_key pmid, a.author_no, a.full_nm nm, a.affiliation_txt aff, a.org_nm org, a.researcher_id rid FROM rsch.document p
                              JOIN rsch.document_author a USING (document_id) WHERE p.source_key = ANY(%s)
                              ORDER BY 1, 2""", (list(pmids),)).fetchall():
-        out.setdefault(r["pmid"], []).append({"name": r["nm"], "aff": r["aff"]})
+        out.setdefault(r["pmid"], []).append({"name": r["nm"], "aff": r["aff"], "org": r["org"], "rid": r["rid"]})   # rid: 연구자(이름 누르면 그 연구자 논문)
     rest = [x for x in pmids if x not in out and str(x).isdigit()]          # PubMed 원본은 PMID(숫자)만 — KCI 'ART…' 제외
     if rest and has_pmd(conn) and conn.execute("SELECT to_regclass('pmd.pm_author') IS NOT NULL ok").fetchone()["ok"]:
         for r in conn.execute("""SELECT pmid, seq, coalesce(fore_name||' '||last_name, collective) nm, affiliations[1] aff
@@ -214,8 +214,43 @@ def detail(conn, pmid):
     return a
 
 
+def search_linked(conn, q, limit=20, offset=0, translate=True):
+    """연구정보 탭 (12/1): 이 포털 데이터로 연구했다고 판정된 논문(공개 기준 PUBLIC)만 — PubMed · KCI 한 목록.
+    찾는 곳: 제목(국문 · 영문) · 초록 · 한 줄 요약 · 키워드 · 사용 데이터셋명. 한국어 낱말은 그대로, PubMed용으로 영어 번역어도 함께 찾음.
+    순서: 제목(또는 사용 데이터셋명)에 맞은 정도 → 최신순. 검색어 없으면 최신순 전체"""
+    q = (q or "").strip()
+    terms = _kci_terms(q)
+    qe, how = (english_terms(conn, q) if (translate and q) else (q, "원문"))
+    p = {"lim": limit, "off": offset}
+    txt = ("coalesce(p.title,'') || ' ' || coalesce(p.title_en,'') || ' ' || coalesce(p.abstract_txt,'') || ' ' || coalesce(p.oneline_ko,'')"
+           " || ' ' || coalesce(array_to_string(p.keywords, ' '),'') || ' ' || coalesce(l.ds_titles,'')")
+    conds, score = [], []
+    if terms:
+        ko = []
+        for i, t in enumerate(terms):
+            p[f"t{i}"] = f"%{t}%"
+            ko.append(f"({txt}) ILIKE %(t{i})s")
+            score.append(f"(CASE WHEN p.title ILIKE %(t{i})s OR p.title_en ILIKE %(t{i})s THEN 3 WHEN l.ds_titles ILIKE %(t{i})s THEN 2 ELSE 0 END)")
+        conds.append("(" + " AND ".join(ko) + ")")
+    if q and qe and qe.strip() and qe != q:
+        p["qe"] = qe
+        tq = "websearch_to_tsquery('simple', %(qe)s)"
+        conds.append(f"to_tsvector('simple', coalesce(p.title,'') || ' ' || coalesce(p.title_en,'') || ' ' || coalesce(p.abstract_txt,'')) @@ {tq}")
+        score.append(f"(CASE WHEN to_tsvector('simple', coalesce(p.title,'') || ' ' || coalesce(p.title_en,'')) @@ {tq} THEN 3 ELSE 0 END)")
+    where = ("AND (" + " OR ".join(conds) + ")") if conds else ""
+    base = f"""WITH l AS (SELECT dp.document_id, string_agg(DISTINCT s.title, ' ') ds_titles FROM rsch.dataset_document dp
+                          LEFT JOIN LATERAL (SELECT title FROM srch.search_doc x WHERE x.dataset_id = dp.dataset_id LIMIT 1) s ON TRUE
+                          WHERE {PUBLIC} GROUP BY dp.document_id)
+               SELECT {{cols}} FROM l JOIN rsch.document p USING (document_id) WHERE NOT p.is_retracted {where}"""
+    cnt = conn.execute(base.format(cols="count(*) n, count(*) FILTER (WHERE p.source_cd='KCI') k"), p).fetchone()
+    order = (" + ".join(score) + " DESC, " if score else "") + "p.pub_dt DESC NULLS LAST, p.pub_yr DESC NULLS LAST, p.document_id DESC"
+    rows = conn.execute(base.format(cols=f"{PUB_COLS}, p.url") + f" ORDER BY {order} LIMIT %(lim)s OFFSET %(off)s", p).fetchall()
+    return {"items": decorate(conn, rows, abstract_len=0), "total": cnt["n"], "total_pubmed": cnt["n"] - cnt["k"], "total_kci": cnt["k"],
+            "query_used": qe, "mode": "이 포털 데이터로 연구했다고 판정된 논문"}
+
+
 # ------------------------------------------------------------------ 데이터셋 ↔ 논문 (rsch: 게시 대상만, 원본은 pmd) — DB 설계 v0.3
-PUB_COLS = """p.source_key pmid, p.source_cd source, p.title, p.title_en, p.venue_nm journal, p.pub_yr pub_year, p.pub_dt pub_date, p.doi, p.summary_ko"""
+PUB_COLS = """p.source_key pmid, p.source_cd source, p.title, p.title_en, p.venue_nm journal, p.pub_yr pub_year, p.pub_dt pub_date, p.doi, p.oneline_ko ai_summary"""   # 12/4 한 줄 요약(Claude) — 예전 summary_ko 는 삭제
 
 
 def dataset_papers(conn, dataset_id, limit=None, offset=0):
@@ -366,8 +401,8 @@ def find_candidates(conn, dataset_id):
 
 REVIEW_SYSTEM = """보건의료 논문 검수자. 질문은 하나: '이 논문이 해당 데이터셋을 분석 자료로 실제로 썼는가'.
 초록에 근거가 있을 때만 '확인'. 통계를 인용만 했거나 다른 자료(단일 병원·외국 자료)만 썼으면 '제외'. 초록만으로 판단할 수 없으면 '보류'.
-reason 에는 판단 근거가 된 초록 구절을 영어 원문 그대로 짧게 인용하고 한국어로 한 줄 설명. summary_ko 는 대상·규모·결과를 1~2문장 한국어로.
-JSON만 출력: {"verdict": "확인|제외|보류", "reason": "...", "summary_ko": "..."}"""
+reason 에는 판단 근거가 된 초록 구절을 영어 원문 그대로 짧게 인용하고 한국어로 한 줄 설명.
+JSON만 출력: {"verdict": "확인|제외|보류", "reason": "..."}"""
 
 
 def ai_review(conn, dataset_id, limit=10):
@@ -398,8 +433,6 @@ def ai_review(conn, dataset_id, limit=10):
         conn.execute("""UPDATE rsch.dataset_document SET verdict_cd=%s, judge_reason_txt='AI 판정', evidence_txt=%s, judged_by_cd='AI',
                         judge_model_nm=%s, judged_at=now() WHERE dataset_id=%s AND document_id=%s""",
                      (v, (j.get("reason") or "")[:800], meta["model_name"].split("/")[-1][:100], dataset_id, r["document_id"]))
-        if j.get("summary_ko"):
-            conn.execute("UPDATE rsch.document SET summary_ko=%s WHERE document_id=%s", ((j.get("summary_ko") or "")[:600], r["document_id"]))
         done += 1
     return done
 

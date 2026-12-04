@@ -47,8 +47,11 @@ def missing_table(request: Request, exc):
 from backend.api.v1 import router as v1_router  # noqa: E402
 from backend.api.ask import router as ask_router  # noqa: E402
 from backend.api.detail_extra import router as detail_extra_router  # noqa: E402
+from backend.api import spec_v1  # noqa: E402
 
-app.include_router(v1_router)              # 검색 API 5종 (1차 오픈 설명서 5쪽)
+app.include_router(v1_router)              # 우리 웹 화면용 검색 API (/api/web — 12/3 경로 변경)
+app.include_router(spec_v1.router)         # API 정의서(KHIS_META-SD-22 v0.6) 모양 /api/v1 — DKI 화면용 (12/3)
+spec_v1.install(app)
 app.include_router(ask_router)             # 대화형 AI 검색 · AI 상태
 app.include_router(detail_extra_router)    # 상세 화면 부가: 메타데이터 내려받기 · 코드표 · 논문 더 보기 · 신청 클릭 기록
 

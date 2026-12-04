@@ -7,8 +7,11 @@ import { Badge, Btn, Card, Empty, Field, PageHead, Tabs, toast } from "../../com
 
 const SRC = ["행정", "심평원", "대학", "KCI", "사람 판단"];
 const SRC_KO = { 행정: "행정표준코드", 심평원: "심평원 요양기관", 대학: "대학알리미", KCI: "KCI 발행기관", "사람 판단": "공식 목록에 없음" };
-const TYPES = ["공공기관", "의료기관", "대학", "학회", "연구기관", "하위 조직", "사업단·연구단", "중개포털"];
+const TYPES = ["의료기관", "공공기관", "연구기관", "교육기관", "학회·협회", "산업체", "컨소시엄", "기타"];
+const FOUND = ["공공", "민간 비영리", "민간 영리"];
 const ALIAS_TYPES = ["줄임말", "표기변형", "옛이름", "영문"];
+// 설립 구분 자동: 상위 기관 값 → 공공기관은 공공 → 산업체는 민간 영리 (서버도 같은 규칙)
+const autoFound = (type, parent) => parent?.found_type_cd || (type === "공공기관" ? "공공" : type === "산업체" ? "민간 영리" : "");
 const ST_TONE = { 미확정: "warn", 확정: "ok", 합쳐짐: "", "사용 안 함": "" };
 
 export default function OrgAdmin({ route }) {
@@ -35,12 +38,13 @@ function List() {
       <div className="card" style={{ padding: 0 }}>
         {!rows ? <Empty>불러오는 중…</Empty> : !shown.length ? <Empty>{st === "미확정" ? "확인할 기관이 없습니다" : "해당하는 기관이 없습니다"}</Empty> :
           <div className="table-wrap"><table>
-            <thead><tr><th>표기명 (화면 이름)</th><th>상태</th><th>유형</th><th>상위 기관</th><th>공식 근거</th><th>다른 이름</th><th>데이터셋</th></tr></thead>
+            <thead><tr><th>기관코드</th><th>표기명 (화면 이름)</th><th>상태</th><th>유형 · 설립</th><th>상위 기관</th><th>공식 근거</th><th>다른 이름</th><th>데이터셋</th></tr></thead>
             <tbody>{shown.map((r) => (
               <tr key={r.org_id} className="click" onClick={() => go(`/admin/orgs/${r.org_id}`)}>
-                <td><b>{r.org_nm}</b><div className="muted small">#{r.org_id}{r.successor_nm ? ` → ${r.successor_nm}` : ""}</div></td>
+                <td className="nowrap">{r.org_cd}</td>
+                <td><b>{r.org_nm}</b>{r.successor_nm && <div className="muted small">→ {r.successor_nm}</div>}</td>
                 <td><Badge tone={ST_TONE[r.status]}>{r.status}</Badge>{r.confirmed_dt && <div className="muted small">{dt(r.confirmed_dt)} {r.confirmed_by}</div>}</td>
-                <td className="muted">{r.org_type_cd}</td>
+                <td className="muted">{r.org_type_cd}{r.found_type_cd && <div className="small">{r.found_type_cd}</div>}</td>
                 <td>{r.parent_nm || "-"}</td>
                 <td>{r.registry && !r.registry.current && <Badge tone="bad">{r.registry.close_dt ? "근거 폐지" : "근거 목록에서 빠짐"}</Badge>}{r.official_src_cd ? <><Badge>{r.official_src_cd}</Badge> <span className="muted small">{r.official_src_key && r.official_src_key.length > 16 ? r.official_src_key.slice(0, 16) + "…" : r.official_src_key}</span></> : "-"}</td>
                 <td className="small">{r.names.slice(0, 4).map((n) => <div key={n.name}>{n.name} <span className="muted">· {n.type}</span></div>)}{r.names.length > 4 && <div className="muted">외 {r.names.length - 4}개</div>}</td>
@@ -54,7 +58,7 @@ function List() {
 
 const empty = (o) => ({ display_nm: o?.org_nm || "", official_nm: "", official_src_cd: o?.official_src_cd || "", official_src_key: o?.official_src_key || "",
   basis_url: o?.basis?.basis_url || "", basis_file_nm: o?.basis?.basis_file_nm || "", org_type_cd: o?.org_type_cd || "의료기관",
-  parent_org_id: o?.parent_org_id || "", aliases: [] });
+  found_type_cd: o?.found_type_cd || "", parent_org_id: o?.parent_org_id || "", aliases: [] });
 
 function Detail({ orgId }) {
   const [o, setO] = useState(null);
@@ -76,7 +80,7 @@ function Detail({ orgId }) {
   const confirm = async () => {
     setBusy(true);
     try {
-      const r = await api(`/api/admin/meta/orgs/${orgId}/confirm`, { method: "POST", body: { ...f, parent_org_id: f.parent_org_id ? Number(f.parent_org_id) : null }, quiet: true });
+      const r = await api(`/api/admin/meta/orgs/${orgId}/confirm`, { method: "POST", body: { ...f, found_type_cd: auto || f.found_type_cd, parent_org_id: f.parent_org_id ? Number(f.parent_org_id) : null }, quiet: true });
       toast(r.renamed ? `확정 — 화면 이름 '${r.old_nm}' → '${f.display_nm}'${r.search ? ` · 검색 ${r.search}` : ""}` : "확정했습니다", "ok");
       load();
     } catch (e) { toast(errText(e), "error"); } finally { setBusy(false); }
@@ -91,10 +95,12 @@ function Detail({ orgId }) {
     } catch (e) { toast(errText(e), "error"); } finally { setBusy(false); }
   };
   const active = o.status !== "합쳐짐" && o.status !== "사용 안 함";
+  const auto = autoFound(f.org_type_cd, o.all_orgs.find((x) => String(x.org_id) === String(f.parent_org_id)));
+  const needFound = !auto && !f.found_type_cd && f.org_type_cd !== "컨소시엄";
   const human = f.official_src_cd === "사람 판단";
   return (
     <>
-      <PageHead title={o.org_nm} desc={`기관 #${o.org_id} · ${o.status}${o.confirmed_dt ? ` (${dt(o.confirmed_dt)} ${o.confirmed_by})` : ""} · 데이터셋 ${o.datasets}건`}>
+      <PageHead title={o.org_nm} desc={`기관코드 ${o.org_cd} · ${o.status}${o.confirmed_dt ? ` (${dt(o.confirmed_dt)} ${o.confirmed_by})` : ""} · 데이터셋 ${o.datasets}건`}>
         <Btn onClick={() => go("/admin/orgs")}>목록</Btn>
       </PageHead>
       {o.registry && !o.registry.current && <div className="sens"><b>공식 근거 확인 필요</b>이 기관이 가리키는 공식 기록('{o.registry.official_nm}')이 {o.registry.close_dt ? `${o.registry.close_dt}에 폐지됐습니다` : "최신 공식 자료에서 빠졌습니다"}. 이어지는 기관이 있으면 합치거나, 새 공식 기록을 골라 다시 확정하세요.</div>}
@@ -132,7 +138,7 @@ function Detail({ orgId }) {
               <tr key={c.src + c.code}><td><b>{c.official_nm}</b> {c.current === false && <Badge tone="bad">{c.close_dt ? `폐지 ${c.close_dt}` : "현재 목록 아님"}</Badge>} <span className="muted small">{c.kind}{c.region ? ` · ${c.region}` : ""}</span>
                 <div className="muted small">{SRC_KO[c.src]} · {c.how} · 규칙 표기: {c.suggest_nm}</div></td>
                 <td className="nowrap"><Btn size="sm" onClick={() => useOfficial(c)}>이 후보 쓰기</Btn></td></tr>))}
-            </tbody></table> : <div className="muted small">공식 자료에서 찾지 못했습니다 — 사업단·연구단·하위 조직이면 ③에서 '공식 자료에 없음'으로 확정하고 근거 URL 을 남기세요</div>}
+            </tbody></table> : <div className="muted small">공식 자료에서 찾지 못했습니다 — 사업단 · 하위 조직이면 ③에서 '공식 자료에 없음'으로 확정하고 근거 URL 을 남기세요</div>}
           </Card>
           <Card title="③ 확정">
             <p className="muted small mb">표기명 원칙: 기관이 스스로 쓰는 이름(홈페이지·로고) · 법인 이름은 빼기 · '○○대학교병원'은 붙이고 '○○대학교 ○○병원'은 한 칸</p>
@@ -150,6 +156,8 @@ function Detail({ orgId }) {
               </div>
               <Field label={human ? "근거 URL (필수 — 기관 홈페이지·과제 정보 등)" : "근거 URL (기본: 공식 자료 내려받은 곳 · 표기명 근거가 따로 있으면 그 주소)"} wide><input value={f.basis_url} onChange={set("basis_url")} placeholder="https://" /></Field>
               <Field label="유형"><select value={f.org_type_cd} onChange={set("org_type_cd")}>{[...new Set([f.org_type_cd, ...TYPES])].filter(Boolean).map((t) => <option key={t}>{t}</option>)}</select></Field>
+              <Field label="설립 구분">{auto ? <input value={auto} disabled />
+                : <select value={f.found_type_cd} onChange={set("found_type_cd")}><option value="">{f.org_type_cd === "컨소시엄" ? "비워 둠" : "고르세요"}</option>{FOUND.map((t) => <option key={t}>{t}</option>)}</select>}</Field>
               <Field label="상위 기관"><select value={f.parent_org_id || ""} onChange={set("parent_org_id")}><option value="">없음</option>
                 {o.all_orgs.map((x) => <option key={x.org_id} value={x.org_id}>{x.org_nm}</option>)}</select></Field>
               <Field label="다른 이름 추가" wide>
@@ -163,7 +171,8 @@ function Detail({ orgId }) {
               </Field>
             </div>
             <div className="row end mt">{!human && !f.official_nm && <span className="muted small">② 공식 목록 후보에서 고르거나 '공식 자료에 없음'을 누르세요</span>}
-              <Btn kind="primary" disabled={busy || (!human && !f.official_nm)} onClick={confirm}>{o.status === "확정" ? "다시 확정" : "확정"}</Btn></div>
+              {needFound && <span className="muted small">설립 구분을 고르세요</span>}
+              <Btn kind="primary" disabled={busy || (!human && !f.official_nm) || needFound} onClick={confirm}>{o.status === "확정" ? "다시 확정" : "확정"}</Btn></div>
           </Card>
         </div>}
       </div>
@@ -186,7 +195,7 @@ export function OrgPicker({ value, onChange }) {
   const pickOrg = (r) => { onChange({ text: r.org_nm, org_id: r.org_id, new_org: null }); setOpen(false); setNf(null); };
   const startNew = (c) => {
     const n = { display_nm: c ? c.suggest_nm : value.text.trim(), official_nm: c ? c.official_nm : "", official_src_cd: c ? c.src : "사람 판단",
-      official_src_key: c ? c.code : "", basis_url: c ? c.basis_url : "", basis_file_nm: c ? c.basis_file_nm : "", org_type_cd: "의료기관", raw_nm: value.text.trim(),
+      official_src_key: c ? c.code : "", basis_url: c ? c.basis_url : "", basis_file_nm: c ? c.basis_file_nm : "", org_type_cd: "의료기관", found_type_cd: "", raw_nm: value.text.trim(),
       aliases: c ? c.aliases.filter((a) => a !== c.official_nm).map((a) => ({ name: a, type: "표기변형" })) : [] };
     setNf(n); onChange({ ...value, org_id: null, new_org: n }); setOpen(false);
   };
@@ -211,6 +220,8 @@ export function OrgPicker({ value, onChange }) {
         <div className="form-grid">
           <Field label="표기명 (화면 이름)"><input value={nf.display_nm} onChange={upd("display_nm")} /></Field>
           <Field label="유형"><select value={nf.org_type_cd} onChange={upd("org_type_cd")}>{TYPES.map((t) => <option key={t}>{t}</option>)}</select></Field>
+          <Field label="설립 구분">{autoFound(nf.org_type_cd) ? <input value={autoFound(nf.org_type_cd)} disabled />
+            : <select value={nf.found_type_cd} onChange={upd("found_type_cd")}><option value="">{nf.org_type_cd === "컨소시엄" ? "비워 둠" : "고르세요"}</option>{FOUND.map((t) => <option key={t}>{t}</option>)}</select>}</Field>
           <div className="field wide"><span>공식 이름 — 공식 자료에 기재된 그대로 (바꿀 수 없음)</span>
             <div className="official-box">{nf.official_src_cd === "사람 판단" ? <span className="muted">공식 자료에 없음 (사람 판단)</span>
               : <><b>{nf.official_nm}</b><span className="muted small"> · {SRC_KO[nf.official_src_cd]}</span><span className="spacer" />

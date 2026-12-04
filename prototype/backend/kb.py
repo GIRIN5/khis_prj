@@ -30,7 +30,7 @@ def _vec_param(conn, v):
 
 
 def doc_text(d: dict) -> str:
-    return " ".join(filter(None, [d.get("title"), d.get("abstract") or d.get("summary_ko"), " ".join(d.get("keywords") or []),
+    return " ".join(filter(None, [d.get("title"), d.get("abstract") or d.get("ai_summary"), " ".join(d.get("keywords") or []),
                                   " ".join(d.get("keywords_ko") or [])]))
 
 
@@ -94,7 +94,7 @@ def embed_docs(conn, doc_ids=None, only_missing=False):
         where.append("document_id = ANY(%(ids)s)")
     if only_missing:
         where.append("embedding IS NULL")
-    rows = conn.execute("SELECT document_id doc_id, title, abstract_txt abstract, summary_ko, keywords FROM rsch.document"
+    rows = conn.execute("SELECT document_id doc_id, title, abstract_txt abstract, oneline_ko ai_summary, keywords FROM rsch.document"
                         + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY document_id",
                         {"ids": doc_ids}).fetchall()
     for i in range(0, len(rows), 32):
@@ -111,7 +111,7 @@ DOC_COLS = """d.document_id doc_id, d.source_cd source, d.source_key, d.doc_type
        (SELECT string_agg(coalesce(a.short_nm, a.full_nm), ', ' ORDER BY a.author_no) FROM rsch.document_author a
          WHERE a.document_id = d.document_id AND a.author_no <= 6) authors,
        NULL::text org, d.venue_nm journal, d.pub_yr pub_year, d.pub_dt pub_date, d.abstract_txt abstract, d.url, d.doi,
-       coalesce(d.keywords, '{}') keywords, '{}'::text[] keywords_ko, d.summary_ko"""
+       coalesce(d.keywords, '{}') keywords, '{}'::text[] keywords_ko, d.oneline_ko ai_summary"""
 
 
 def docs_by_ids(conn, ids):
@@ -149,7 +149,7 @@ def search(conn, query: str, k: int = 5, keywords: list[str] | None = None, doc_
         terms = kws or [w.lower() for w in re.findall(r"[0-9A-Za-z가-힣]{2,}", query)][:12]
         params["pats"] = [f"%{t}%" for t in terms] or ["%"]
         rows = conn.execute(f"""SELECT {DOC_COLS}, 0.0 AS vec_score FROM rsch.document d
-                                WHERE (d.title ILIKE ANY(%(pats)s) OR d.abstract_txt ILIKE ANY(%(pats)s) OR d.summary_ko ILIKE ANY(%(pats)s)) {type_sql}
+                                WHERE (d.title ILIKE ANY(%(pats)s) OR d.abstract_txt ILIKE ANY(%(pats)s) OR d.oneline_ko ILIKE ANY(%(pats)s)) {type_sql}
                                 ORDER BY d.pub_yr DESC NULLS LAST, d.document_id LIMIT 200""", params).fetchall()
         mode = f"키워드 검색 (임베딩 연결 실패: {str(e)[:80]})"
     return _score(rows, kws, k), mode
@@ -157,7 +157,7 @@ def search(conn, query: str, k: int = 5, keywords: list[str] | None = None, doc_
 
 def _score(rows, kws, k):
     for r in rows:
-        text = f'{r["title"]} {r["abstract"] or ""} {r.get("summary_ko") or ""} {" ".join((r.get("keywords") or []) + (r.get("keywords_ko") or []))}'.lower()
+        text = f'{r["title"]} {r["abstract"] or ""} {r.get("ai_summary") or ""} {" ".join((r.get("keywords") or []) + (r.get("keywords_ko") or []))}'.lower()
         hits = [w for w in kws if w in text]
         r["keyword_hits"] = hits
         r["score"] = round(float(r["vec_score"]) + 0.05 * len(hits), 4)

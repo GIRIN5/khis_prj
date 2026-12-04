@@ -56,8 +56,8 @@ export default function Home() {
   const [apps, setApps] = useState([]);
   useEffect(() => {
     // 검색 API v1: API-05 등록 규모 · API-03 주제 바로가기(구분·주제) (11/26 '연구에 많이 쓰인 데이터셋'·참여 기관 띠 제외)
-    api("/api/v1/stats/summary", { quiet: true }).then(setS).catch(() => {});
-    api("/api/v1/topics", { quiet: true }).then(setTp).catch(() => {});
+    api("/api/web/stats/summary", { quiet: true }).then(setS).catch(() => {});
+    api("/api/web/topics", { quiet: true }).then(setTp).catch(() => {});
     if (on("apply")) api("/api/research/applications", { quiet: true }).then((a) => setApps((a || []).filter((x) => x.title))).catch(() => {});
   }, []);
   const grp = (k) => tp?.groups?.find((g) => g.key === k)?.items || [];
@@ -79,7 +79,9 @@ export default function Home() {
             <h1 className="hero-h">보건의료데이터를 <em>쉽게 찾고, 근거 있게</em><br />연구까지 이어가세요</h1>
             <p className="hero-p">표준 메타데이터로 데이터를 찾고, 그 데이터로 나온 논문과 연구자를 확인한 뒤, 신청과 연구계획서 작성까지 한 곳에서 합니다.</p>
             <SearchBox tab={tab} setTab={setTab} q={q} setQ={setQ} />
-            <div className="hot"><b>인기 검색어</b>{HOT.map((h) => <a key={h} onClick={() => searchGo("dataset", h)}>#{h}</a>)}</div>
+            {/* 주제로 찾기 (12/1) — 추천 검색어(인기 검색어 API P1 보류) 자리에 API-03 주제 바로가기. 누르면 주제 필터가 걸린 결과 */}
+            {grp("topic").length > 0 && <div className="hot"><b>주제로 찾기</b>{grp("topic").filter((x) => x.count > 0).slice(0, 8).map((x) => (
+              <a key={x.value} onClick={() => go(filterLink("topic", x.value))}>{x.value} <span className="n">{x.count}</span></a>))}</div>}
           </div>
           <aside className="hero-side">
             <div className="hs-h"><b>연계 서비스</b><span>외부 사이트</span></div>
@@ -96,9 +98,9 @@ export default function Home() {
         {/* 현황 카드도 누르면 해당 목록으로 (11/24) — 꺼진 기능으로 가는 카드는 '준비 중' */}
         <div className="kpis k3">
           {[
-            ["db", "등록 데이터셋", fmtN(s?.datasets), "건", `제공 창구 기준 · 실제 데이터 ${fmtN(s?.datasets_unique)}개`, "/search?tab=dataset", "search"],
+            ["db", "등록 데이터셋", fmtN(s?.datasets), "건", "", "/search?tab=dataset", "search"],
             ["hub", "참여 공급 기관", fmtN(s?.organizations), "곳", "데이터를 공급하는 의료기관·공공기관", on("datamap") ? "/datamap" : "/search?tab=dataset", "search"],
-            ["book", "데이터 활용 논문", fmtN(s?.papers_reviewed), "편", `검수 완료 기준 · 자동 분류 포함 ${fmtN(s?.papers)}편`, "/search?tab=dataset&sort=papers", "search"],
+            ["book", "데이터 활용 논문", fmtN(s?.papers_reviewed), "편", `검수 완료 기준 · 자동 분류 포함 ${fmtN(s?.papers)}편`, "/search?tab=research", "search"],
           ].map(([ic, k, v, u, sub, link, f]) => (
             <a key={k} className={`kpi kpi-link ${on(f) ? "" : "soon"}`} title={on(f) ? undefined : SOON} onClick={() => on(f) && go(link)}>
               <span className="kic"><Icon n={ic} /></span>

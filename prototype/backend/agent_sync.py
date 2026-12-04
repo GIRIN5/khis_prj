@@ -10,7 +10,7 @@ from backend.services.metadata import SearchHold, attrs, log_hold, profile_id, s
 # ------------------------------------------------------------------ 의료기관 Agent → HealthDCAT-KR 버전 (SFR-056)
 def ensure_agent_catalog(conn):
     """Agent 카탈로그 — 병원 Agent 3곳이 동시에 처음 전송해도 하나만 만들어지도록 ON CONFLICT (11/16 경북대 누락 원인)"""
-    kheis = ensure_org(conn, "한국보건의료정보원", "중개포털")
+    kheis = ensure_org(conn, "한국보건의료정보원", "공공기관")
     conn.execute("""INSERT INTO meta.catalog (catalog_cd, parent_catalog_id, title, description_txt, publisher_org_id, channel_cd)
                     VALUES ('AGENT-BASELINE', (SELECT catalog_id FROM meta.catalog WHERE catalog_cd='PORTAL'),
                             '의료기관 Baseline (OMOP CDM)', '의료기관 배포SW가 생성한 메타데이터', %s, 'Agent')

@@ -54,6 +54,7 @@ PGPASSWORD = os.getenv("PGPASSWORD", "")
 PORTAL_DB = os.getenv("PORTAL_DB", "hdp_portal")
 PORTAL_SCHEMA = os.getenv("PORTAL_SCHEMA", "public")   # v0.3: 테이블은 cmm·meta·srch·rsch·aply·ai 스키마 이름과 함께 씀 (옛 hdp 스키마 없음)
 PORTAL_URL = os.getenv("PORTAL_URL", "http://127.0.0.1:8000")
+OPEN_DATE = os.getenv("PORTAL_OPEN_DATE", "2026-12-30")   # 1차 오픈일 — 이날 이후 새로 등록된 데이터셋만 '신규' 배지 (처음 적재분 제외, 12/3)
 
 # 의료기관 Agent: 설정 파일에 두지 않음 — 진짜 병원이 붙을 때 cmm.agent 에 등록 (인증키는 해시로만 보관)
 #   방법 · API 약속은 docs/가상병원_제거_기록_261127.md (11/27 가상병원 3곳과 시연용 Agent 제거)

@@ -38,7 +38,7 @@ class AIUnavailable(AIError):
 
 # ------------------------------------------------------------------ 공통
 def _key(ep) -> str:
-    name = ep.get("key_env") or {"nvidia": "NVIDIA_API_KEY", "gemini": "GEMINI_API_KEY"}.get(ep["provider"], "")
+    name = ep.get("key_env") or {"nvidia": "NVIDIA_API_KEY", "gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}.get(ep["provider"], "")
     return (getattr(config, name, None) or os.getenv(name, "") or "").strip() if name else ""
 
 
@@ -146,7 +146,30 @@ def _chat_gemini(ep, key, system, user, p, want_json):
     return text, u.get("promptTokenCount"), u.get("candidatesTokenCount")
 
 
-CHAT = {"nvidia": _chat_openai, "openai_compat": _chat_openai, "gemini": _chat_gemini}
+ANTHROPIC_BASE = "https://api.anthropic.com/v1"
+
+
+def _chat_anthropic(ep, key, system, user, p, want_json):
+    """Claude (Anthropic Messages API) — 12/4 추가 (논문 연결 판정 등)
+    · Sonnet 5.5 는 thinking 을 안 적으면 '스스로 생각(adaptive)'이 기본이라 답 한도를 생각에 다 쓸 수 있음 → between_tools 로 끔
+    · temperature · top_p 는 이 모델에서 기본값 외에는 400 오류 → 보내지 않음 (platform.claude.com/docs/en/build-with-claude/thinking)
+    · JSON 전용 모드가 없어 '…JSON만 출력' 지시를 따르게 하고, 앞뒤 ``` 표시는 호출하는 쪽 JSON 파싱이 걷어냄"""
+    body = {"model": ep["model_name"], "max_tokens": p.get("max_tokens", 2000), "thinking": {"type": "between_tools"},
+            "system": (p.get("system_prefix") + "\n" if p.get("system_prefix") else "") + system,
+            "messages": [{"role": "user", "content": user}]}
+    r = httpx.post(f"{(ep.get('base_url') or ANTHROPIC_BASE).rstrip('/')}/messages", json=body,
+                   timeout=p.get("timeout_s") or config.AI_TIMEOUT,
+                   headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+    _raise_for(r)
+    j = r.json()
+    if j.get("stop_reason") == "refusal":
+        raise AIError("Claude 가 응답을 거부함 (refusal)")
+    text = "".join(b.get("text", "") for b in j.get("content") or [] if b.get("type") == "text")
+    u = j.get("usage") or {}
+    return text, u.get("input_tokens"), u.get("output_tokens")
+
+
+CHAT = {"nvidia": _chat_openai, "openai_compat": _chat_openai, "gemini": _chat_gemini, "anthropic": _chat_anthropic}
 
 
 # ------------------------------------------------------------------ 공급자별 호출 (임베딩)
@@ -316,7 +339,25 @@ def _stream_gemini(ep, key, system, user, p):
                         yield part["text"]
 
 
-STREAM = {"nvidia": _stream_openai, "openai_compat": _stream_openai, "gemini": _stream_gemini}
+def _stream_anthropic(ep, key, system, user, p):
+    """Claude 스트리밍 (12/4) — 설정은 _chat_anthropic 과 같음 (생각 끔 · temperature 안 보냄). 글 조각(text_delta)만 내보냄"""
+    body = {"model": ep["model_name"], "max_tokens": p.get("max_tokens", 2000), "thinking": {"type": "between_tools"}, "stream": True,
+            "system": (p.get("system_prefix") + "\n" if p.get("system_prefix") else "") + system,
+            "messages": [{"role": "user", "content": user}]}
+    with httpx.stream("POST", f"{(ep.get('base_url') or ANTHROPIC_BASE).rstrip('/')}/messages", json=body,
+                      timeout=p.get("timeout_s") or config.AI_TIMEOUT,
+                      headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}) as r:
+        if r.status_code >= 400:
+            r.read()
+            _raise_for(r)
+        for j in _sse_lines(r):
+            if j.get("type") == "content_block_delta" and (j.get("delta") or {}).get("type") == "text_delta":
+                yield j["delta"].get("text") or ""
+            elif j.get("type") == "error":
+                raise AIError(f"Claude 스트리밍 오류: {(j.get('error') or {}).get('message')}")
+
+
+STREAM = {"nvidia": _stream_openai, "openai_compat": _stream_openai, "gemini": _stream_gemini, "anthropic": _stream_anthropic}
 
 
 def _visible(full):

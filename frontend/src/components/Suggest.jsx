@@ -1,4 +1,4 @@
-// 검색어 자동완성 입력창 — API-04 /api/v1/search/suggest (1차 오픈 설명서 5쪽, 11/24)
+// 검색어 자동완성 입력창 — API-04 /api/web/search/suggest (1차 오픈 설명서 5쪽, 11/24)
 // 글자를 칠 때마다(0.15초 쉬면) 후보를 받아 아래에 보여 줌. ↑↓ 로 고르고 Enter, Esc 로 닫기. 고르면 onPick(글자)
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
@@ -14,7 +14,7 @@ export default function SuggestInput({ value, onChange, onPick, placeholder, ena
     if (!enabled || !value.trim()) { setItems([]); return undefined; }
     const my = ++seq.current;
     const t = setTimeout(() => {
-      api(`/api/v1/search/suggest?q=${encodeURIComponent(value.trim())}&limit=8`, { quiet: true })
+      api(`/api/web/search/suggest?q=${encodeURIComponent(value.trim())}&limit=8`, { quiet: true })
         .then((r) => { if (my === seq.current) { setItems(r.items || []); setCur(-1); } })
         .catch(() => {});
     }, 150);
