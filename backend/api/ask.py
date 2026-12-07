@@ -97,7 +97,8 @@ def _prepare(conn, q, hist=()):
     for d in ds:
         for p in P.dataset_papers(conn, d["dataset_id"], limit=3):
             linked.append({**p, "dataset_title": d["title"]})
-    pres = P.search(conn, terms, limit=6) if intent == "paper" or not ds else {"items": [], "total": 0, "query_used": "", "mode": ""}
+    # 논문은 포털 게시 논문(데이터셋을 썼다고 판정 · 공개된 논문)에서만 찾음 — 연구정보 탭과 같은 기준, 원본(pmd · kci)은 서버에 없음 (12/7 결정)
+    pres = P.search_linked(conn, terms, limit=6) if intent == "paper" or not ds else {"items": [], "total": 0, "query_used": "", "mode": ""}
     out = {"intent": intent, "terms": terms, "datasets": ds, "linked_papers": linked, "papers": pres["items"],
            "paper_total": pres["total"], "paper_query": pres.get("query_used"), "answer": None, "ai": None}
     if not ds and not pres["items"]:

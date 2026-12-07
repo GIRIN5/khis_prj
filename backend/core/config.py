@@ -25,14 +25,14 @@ _load_env()
 APP_ENV = os.getenv("APP_ENV", "dev").strip().lower()
 IS_PROD = APP_ENV == "prod"
 
-# 기능 스위치 — 쉼표로 켤 기능을 적음. all = 전부. 운영 기본값은 1차 오픈 범위(검색: 메인·결과·상세)만
+# 기능 스위치 — 쉼표로 켤 기능을 적음. all = 전부. 운영 기본값은 1차 오픈 범위(검색: 메인·결과·상세 + 대화형 AI 검색)만
 #   search    : 검색 API v1 5종 + 메인·검색 결과·상세 화면 (1차 오픈)
 #   ai_search : 대화형 AI 검색 (/api/v2/ask)        research : 연구정보(논문·연구자)
 #   element   : 항목 검색                           cohort   : 코호트 탐색(병원 Agent 집계)
 #   apply     : 연구설계·활용 신청·문서 작성          datamap  : 데이터 맵     about : 포털 소개
 #   proto     : 프로토타입 화면용 /api/v2 목록·상세·현황   agent : 병원 Agent 연계   admin : 관리자 화면(로그인 붙기 전에는 운영에서 끔)
 ALL_FEATURES = ("search", "ai_search", "research", "element", "cohort", "apply", "datamap", "about", "proto", "agent", "admin")
-_feat = os.getenv("FEATURES", "search" if IS_PROD else "all").replace(" ", "")
+_feat = os.getenv("FEATURES", "search,ai_search" if IS_PROD else "all").replace(" ", "")   # 12/7: 1차 오픈에 대화형 AI 검색 포함
 FEATURES = set(ALL_FEATURES) if _feat in ("all", "*") else {f for f in _feat.split(",") if f}
 FEATURES.add("search")   # 검색은 끌 수 없음
 

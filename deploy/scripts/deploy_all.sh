@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 접속 서버(bastion)에서 전체 순차 배포 — WAS 한 대씩 → WEB 한 대씩. 앞 서버가 정상이어야 다음으로 넘어감
-#   VER=20261124-1530-abc123 FEATURES=search bash deploy_all.sh
+#   VER=20261124-1530-abc123 FEATURES=search,ai_search bash deploy_all.sh
 set -euo pipefail
-: "${VER:?VER 필요}"; FEAT="${FEATURES:-search}"; D=$(dirname "$0")
+: "${VER:?VER 필요}"; FEAT="${FEATURES:-search,ai_search}"; D=$(dirname "$0")
 WAS=(hdbp-prd-was-a hdbp-prd-was-b); WEB=(hdbp-prd-web-a hdbp-prd-web-b)
 for h in "${WAS[@]}"; do
   echo "== WAS $h"; scp "dist/hdp-was-$VER.tar.gz" "$D/deploy_was.sh" "$h:/tmp/"

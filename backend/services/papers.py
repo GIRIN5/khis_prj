@@ -238,7 +238,7 @@ def search_linked(conn, q, limit=20, offset=0, translate=True):
         conds.append(f"to_tsvector('simple', coalesce(p.ttl,'') || ' ' || coalesce(p.eng_ttl,'') || ' ' || coalesce(p.abst_cn,'')) @@ {tq}")
         score.append(f"(CASE WHEN to_tsvector('simple', coalesce(p.ttl,'') || ' ' || coalesce(p.eng_ttl,'')) @@ {tq} THEN 3 ELSE 0 END)")
     where = ("AND (" + " OR ".join(conds) + ")") if conds else ""
-    base = f"""WITH l AS (SELECT dp.ltrt_sn document_id, string_agg(DISTINCT s.title, ' ') ds_titles FROM hdp.datst_ltrt dp
+    base = f"""WITH l AS (SELECT dp.ltrt_sn, string_agg(DISTINCT s.title, ' ') ds_titles FROM hdp.datst_ltrt dp
                           LEFT JOIN LATERAL (SELECT ttl title FROM hdp.srch_doc x WHERE x.datst_sn = dp.datst_sn LIMIT 1) s ON TRUE
                           WHERE {PUBLIC} GROUP BY dp.ltrt_sn)
                SELECT {{cols}} FROM l JOIN hdp.ltrt p USING (ltrt_sn) WHERE NOT (p.rcntt_yn = 'Y') {where}"""
