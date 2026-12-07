@@ -49,8 +49,8 @@ JSON만 출력: {"verdict": "확인|제외|보류", "reason": "..."}"""
 
 
 def describe(conn, code, offs):
-    rs = conn.execute("""SELECT offering_cd, title, org_nm, description_txt, keywords FROM srch.search_doc WHERE offering_cd = ANY(%s)
-                         ORDER BY array_position(%s::text[], offering_cd)""", (offs, offs)).fetchall()
+    rs = conn.execute("""SELECT pvsn_cd offering_cd, ttl title, inst_nm org_nm, expln_cn description_txt, kywd_list keywords FROM hdp.srch_doc WHERE pvsn_cd = ANY(%s)
+                         ORDER BY array_position(%s::text[], pvsn_cd)""", (offs, offs)).fetchall()
     seen, lines = set(), []
     for r in rs:
         base = re.sub(r"\s*\((?:\d{4}(?:~\d{4})?)\)\s*$", "", r["title"] or "").strip()
@@ -77,13 +77,13 @@ def main():
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     conn = psycopg.connect(config.portal_dsn(), row_factory=dict_row, autocommit=True)
-    links = conn.execute("""SELECT dd.dataset_id, dd.document_id, sq.query_cd, sq.spec_json, dd.judge_reason_txt, d.title, d.title_en, d.source_key, d.source_cd,
-                                   a.title k_title, a.title_en k_title_en, a.abstract k_abs, a.abstract_en k_abs_en, d.abstract_txt
-                            FROM rsch.dataset_document dd JOIN rsch.search_query sq USING (query_id) JOIN rsch.document d USING (document_id)
-                            LEFT JOIN kci.kci_article a ON a.article_id = coalesce(CASE WHEN d.source_cd = 'KCI' THEN d.source_key END,
-                                 (SELECT substr(k, 5) FROM unnest(d.alt_keys) k WHERE k LIKE 'KCI:%%' LIMIT 1))
-                            WHERE dd.memo_txt = %s AND dd.verdict_cd = '미검수' AND dd.judged_by_cd IS NULL
-                              AND dd.judge_reason_txt LIKE '규칙 검토:%%'""", (MEMO,)).fetchall()
+    links = conn.execute("""SELECT dd.datst_sn dataset_id, dd.ltrt_sn document_id, sq.srch_cnd_cd query_cd, sq.rul_inpt_cn spec_json, dd.jgmt_rsn_cn judge_reason_txt, d.ttl title, d.eng_ttl title_en, d.src_idntf_no source_key, d.src_cd source_cd,
+                                   a.title k_title, a.title_en k_title_en, a.abstract k_abs, a.abstract_en k_abs_en, d.abst_cn abstract_txt
+                            FROM hdp.datst_ltrt dd JOIN hdp.srch_cnd sq USING (srch_cnd_sn) JOIN hdp.ltrt d USING (ltrt_sn)
+                            LEFT JOIN kci.kci_article a ON a.article_id = coalesce(CASE WHEN d.src_cd = 'KCI' THEN d.src_idntf_no END,
+                                 (SELECT substr(k, 5) FROM unnest(d.etc_src_idntf_no_list) k WHERE k LIKE 'KCI:%%' LIMIT 1))
+                            WHERE dd.memo_cn = %s AND dd.jgmt_cd = '미검수' AND dd.jgmt_mnbd_cd IS NULL
+                              AND dd.jgmt_rsn_cn LIKE '규칙 검토:%%'""", (MEMO,)).fetchall()
     pairs = defaultdict(list)                      # (검색식, 문서) → 연결들
     for r in links:
         pairs[(r["query_cd"], r["document_id"])].append(r)
@@ -99,9 +99,9 @@ def main():
             if not v or v[0] not in ("확인", "제외", "보류"):
                 n["AI 판정 없음 (그대로 미검수)"] += len(rows); continue
             for r in rows:
-                conn.execute("""UPDATE rsch.dataset_document SET verdict_cd = %s, judged_by_cd = 'AI', judge_reason_txt = '규칙 검토 → AI 판정',
-                                       evidence_txt = %s, judge_model_nm = %s, judged_at = now()
-                                WHERE dataset_id = %s AND document_id = %s AND verdict_cd = '미검수' AND judged_by_cd IS NULL""",
+                conn.execute("""UPDATE hdp.datst_ltrt SET jgmt_cd = %s, jgmt_mnbd_cd = 'AI', jgmt_rsn_cn = '규칙 검토 → AI 판정',
+                                       bss_cn = %s, jgmt_mdl_nm = %s, jgmt_dt = now()
+                                WHERE datst_sn = %s AND ltrt_sn = %s AND jgmt_cd = '미검수' AND jgmt_mnbd_cd IS NULL""",
                              (v[0], v[1] or None, (v[2] or "")[:100] or None, r["dataset_id"], r["document_id"]))
                 n[f"AI {v[0]}"] += 1
         print("■ DB 기록 완료")

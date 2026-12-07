@@ -45,7 +45,7 @@ def _design(conn, design_id):
 def designs(conn=Depends(_db)):
     return conn.execute(f"""SELECT design_id, design->>'title' title, intent_text, cohort_query_id,
                                    size_check->>'status' size_status, updated_at,
-                                   (SELECT count(*) FROM aply.application a WHERE a.design_id=r.design_id) appl_cnt
+                                   (SELECT count(*) FROM hdp.utztn_aply a WHERE a.rsch_design_sn=r.design_id) appl_cnt
                             FROM ({DOC.DESIGN_SQL}) r ORDER BY design_id DESC LIMIT 50""").fetchall()
 
 
@@ -74,13 +74,13 @@ def design_create(b: dict = Body(...), conn=Depends(_db)):
         except AIError as e:
             _ai_fail(e)
     design, warnings = D.validate_design(raw, cmap)
-    did = conn.execute("""INSERT INTO aply.research_design (intent_txt, design_json, validation_json, ai_call_id)
-                          VALUES (%s,%s,%s,%s) RETURNING design_id""",
+    did = conn.execute("""INSERT INTO hdp.rsch_design (rsch_prps_cn, design_cn, vrfc_rslt_cn, clot_sn)
+                          VALUES (%s,%s,%s,%s) RETURNING rsch_design_sn design_id""",
                        (intent, Jsonb(design), Jsonb(warnings), (meta or {}).get("call_id"))).fetchone()["design_id"]
     if meta:
-        conn.execute("UPDATE ai.call_log SET ref_id=%s WHERE call_id=%s", (did, meta["call_id"]))
+        conn.execute("UPDATE hdp.clot_log SET task_trgt_sn=%s WHERE clot_sn=%s", (did, meta["call_id"]))
     if b.get("cohort_query_id"):    # 출발한 코호트 질의를 이 설계에 연결 (질의 → 설계 FK)
-        conn.execute("UPDATE aply.cohort_query SET design_id=%s WHERE cohort_query_id=%s AND design_id IS NULL",
+        conn.execute("UPDATE hdp.cohrt_inq SET rsch_design_sn=%s WHERE cohrt_inq_sn=%s AND rsch_design_sn IS NULL",
                      (did, b["cohort_query_id"]))
     return {**_design(conn, did), "raw": raw}
 
@@ -88,7 +88,7 @@ def design_create(b: dict = Body(...), conn=Depends(_db)):
 @router.get("/designs/{design_id}")
 def design_get(design_id: int, conn=Depends(_db)):
     r = _design(conn, design_id)
-    r["applications"] = conn.execute("SELECT application_id appl_id, title, status_cd status FROM aply.application WHERE design_id=%s",
+    r["applications"] = conn.execute("SELECT aply_sn appl_id, ttl title, stts_cd status FROM hdp.utztn_aply WHERE rsch_design_sn=%s",
                                      (design_id,)).fetchall()
     return r
 
@@ -97,8 +97,8 @@ def design_get(design_id: int, conn=Depends(_db)):
 def design_update(design_id: int, b: dict = Body(...), conn=Depends(_db)):
     _design(conn, design_id)
     design, warnings = D.validate_design(b["design"], D.concept_map(conn))
-    conn.execute("""UPDATE aply.research_design SET design_json=%s, validation_json=%s, size_check_json=NULL, updated_at=now()
-                    WHERE design_id=%s""", (Jsonb(design), Jsonb(warnings), design_id))
+    conn.execute("""UPDATE hdp.rsch_design SET design_cn=%s, vrfc_rslt_cn=%s, trgt_scl_cn=NULL, mdfcn_dt=now()
+                    WHERE rsch_design_sn=%s""", (Jsonb(design), Jsonb(warnings), design_id))
     return _design(conn, design_id)
 
 
@@ -117,7 +117,7 @@ def size_check_start(design_id: int, conn=Depends(_db)):
         crit = D.group_criteria(r["design"], g)
         ids[g] = app.cohort_query({"criteria": crit, "nl_text": f"[연구설계 #{design_id}] {nm}", "design_id": design_id},
                                   conn)["query_id"]
-    conn.execute("UPDATE aply.research_design SET size_check_json=%s WHERE design_id=%s",
+    conn.execute("UPDATE hdp.rsch_design SET trgt_scl_cn=%s WHERE rsch_design_sn=%s",
                  (Jsonb({"query_ids": ids, "status": "진행중"}), design_id))
     return {"query_ids": ids}
 
@@ -139,7 +139,7 @@ def size_check_status(design_id: int, conn=Depends(_db)):
         out.update(summary=summary, warnings=warnings)
         slim = {g: [{"org_id": x["org_id"], "org_nm": x["org_nm"], "status": x["status"], "result": x["result"]}
                     for x in ds] for g, ds in groups.items()}
-        conn.execute("UPDATE aply.research_design SET size_check_json=%s WHERE design_id=%s",
+        conn.execute("UPDATE hdp.rsch_design SET trgt_scl_cn=%s WHERE rsch_design_sn=%s",
                      (Jsonb({**out, "groups": slim}), design_id))
     return out
 
@@ -167,15 +167,15 @@ def _doc_progress(doc):
 def appl_detail(conn, appl_id):
     a = _appl(conn, appl_id)
     vids = DOC.appl_versions(conn, a)
-    a["datasets"] = conn.execute("""SELECT d.dataset_id, coalesce(s.title, d.dataset_cd) title, d.category_cd category, d.dataset_type_cd dataset_type,
-                                           o.org_nm, s.person_cnt persons, v.dataset_version_id, v.version_no version_seq,
+    a["datasets"] = conn.execute("""SELECT d.datst_sn dataset_id, coalesce(s.title, d.datst_cd) title, d.datst_se_cd category, d.datst_type_cd dataset_type,
+                                           o.inst_nm org_nm, s.person_cnt persons, v.datst_ver_sn dataset_version_id, v.ver_seq version_seq,
                                            CASE s.access_type_cd WHEN 'PORTAL' THEN '포털신청' ELSE '링크연결' END access_type, s.access_url
-                                    FROM meta.dataset_version v JOIN meta.dataset d USING (dataset_id)
-                                    LEFT JOIN LATERAL (SELECT x.title, x.person_cnt, f.access_type_cd, f.access_url FROM srch.search_doc x
-                                                       JOIN meta.offering f USING (offering_id) WHERE x.dataset_id=d.dataset_id
-                                                       ORDER BY (x.offering_cd=d.dataset_cd) DESC LIMIT 1) s ON TRUE
-                                    LEFT JOIN cmm.organization o ON o.org_id=v.provider_org_id
-                                    WHERE v.dataset_version_id = ANY(%s) ORDER BY d.dataset_id""", (vids,)).fetchall()
+                                    FROM hdp.datst_ver v JOIN hdp.datst d USING (datst_sn)
+                                    LEFT JOIN LATERAL (SELECT x.ttl title, x.trpr_cnt person_cnt, f.aply_mth_cd access_type_cd, f.acs_url_addr access_url FROM hdp.srch_doc x
+                                                       JOIN hdp.pvsn f USING (pvsn_sn) WHERE x.datst_sn=d.datst_sn
+                                                       ORDER BY (x.pvsn_cd=d.datst_cd) DESC LIMIT 1) s ON TRUE
+                                    LEFT JOIN hdp.inst o ON o.inst_sn=v.pvsn_inst_sn
+                                    WHERE v.datst_ver_sn = ANY(%s) ORDER BY d.datst_sn""", (vids,)).fetchall()
     a["dataset_ids"] = [d["dataset_id"] for d in a["datasets"]]
     dz = DOC.design_get(conn, a["design_id"])
     a["design"] = {"design_id": dz["design_id"], "title": (dz["design"] or {}).get("title"),
@@ -201,8 +201,8 @@ def detect_type(text: str = ""):
 def my_applications(conn=Depends(_db)):
     rows = conn.execute(f"""SELECT a.appl_id, a.request_type, a.title, a.status, a.updated_at, a.submitted_at,
                                    cardinality(a.meta_dataset_ids) ds_cnt, a.design_id, a.cohort_query_id,
-                                   (SELECT json_agg(json_build_object('doc_type', d.doc_type_cd, 'sections', d.sections_json))
-                                    FROM aply.application_doc d WHERE d.application_id=a.appl_id AND d.is_current) docs
+                                   (SELECT json_agg(json_build_object('doc_type', d.doc_type_cd, 'sections', d.sect_cn))
+                                    FROM hdp.aply_doc d WHERE d.aply_sn=a.appl_id AND (d.now_yn = 'Y')) docs
                             FROM ({S.APPL_SQL}) a ORDER BY a.appl_id DESC""").fetchall()
     for r in rows:
         r["docs"] = [{"doc_type": d["doc_type"], "total": len(d["sections"]),
@@ -217,13 +217,13 @@ def appl_create(b: dict = Body(...), conn=Depends(_db)):
     vals["request_type"] = vals["request_type"] if vals["request_type"] in DOC.REQUEST_TYPES else "중개포털"
     vals["meta_dataset_ids"] = [int(x) for x in vals["meta_dataset_ids"] or b.get("dataset_ids") or []]
     if vals["design_id"] and not vals["title"]:
-        t = conn.execute("SELECT design_json->>'title' t, design_json->>'objective' o FROM aply.research_design WHERE design_id=%s",
+        t = conn.execute("SELECT design_cn->>'title' t, design_cn->>'objective' o FROM hdp.rsch_design WHERE rsch_design_sn=%s",
                          (vals["design_id"],)).fetchone()
         if t:
             vals["title"], vals["purpose"] = t["t"], vals["purpose"] or t["o"]
     if vals["design_id"] and not vals["meta_dataset_ids"]:   # 설계에서 온 경우: 코호트를 집계한 의료기관 데이터셋 자동 담기
         vals["meta_dataset_ids"] = [r["dataset_id"] for r in conn.execute(
-            "SELECT dataset_id FROM meta.dataset WHERE lv3_source_ref LIKE 'agent:%%' AND current_version_id IS NOT NULL")]
+            "SELECT datst_sn dataset_id FROM hdp.datst WHERE sou_lnkg_nm LIKE 'agent:%%' AND now_ver_sn IS NOT NULL")]
     vals["provide_type"] = vals["provide_type"] or "안심활용센터"
     with conn.transaction():
         aid = S.create(conn, vals)
@@ -300,10 +300,10 @@ def appl_submit(appl_id: int, conn=Depends(_db)):
         for d in docs.values():
             _snapshot(conn, d, "제출본")
         S.pin_versions(conn, appl_id)     # 제출 시점의 메타데이터 버전을 고정 (이후 메타데이터가 바뀌어도 신청 시점 기준)
-        conn.execute("UPDATE aply.application SET status_cd='접수', submitted_at=now(), updated_at=now() WHERE application_id=%s",
+        conn.execute("UPDATE hdp.utztn_aply SET stts_cd='접수', sbmsn_dt=now(), mdfcn_dt=now() WHERE aply_sn=%s",
                      (appl_id,))
-        conn.execute("""INSERT INTO cmm.event_log (event_type_cd, event_cd, target_txt) SELECT '이용', 'APPLY', s.offering_cd FROM srch.search_doc s
-                        JOIN meta.dataset d USING (dataset_id) WHERE s.dataset_id = ANY(%s) AND s.offering_cd = d.dataset_cd""", (a["meta_dataset_ids"],))
+        conn.execute("""INSERT INTO hdp.evt_log (evt_se_cd, evt_cd, trgt_cn) SELECT '이용', 'APPLY', s.pvsn_cd FROM hdp.srch_doc s
+                        JOIN hdp.datst d USING (datst_sn) WHERE s.datst_sn = ANY(%s) AND s.pvsn_cd = d.datst_cd""", (a["meta_dataset_ids"],))
         S.add_hist(conn, appl_id, "접수", "온라인 제출", a["applicant_nm"])
     # 제출된 연구계획서는 '비슷한 포털 연구계획서' 검색 대상 (v0.3: 신청 문서를 직접 찾으므로 따로 색인하지 않음)
     return appl_detail(conn, appl_id)
@@ -376,7 +376,7 @@ def _save_sections(conn, doc_id, sections):
 
 
 def _editable(conn, doc):
-    st = conn.execute("SELECT status_cd FROM aply.application WHERE application_id=%s", (doc["appl_id"],)).fetchone()["status_cd"]
+    st = conn.execute("SELECT stts_cd status_cd FROM hdp.utztn_aply WHERE aply_sn=%s", (doc["appl_id"],)).fetchone()["status_cd"]
     if st not in ("작성중", "보완요청"):
         raise HTTPException(409, "제출된 문서는 수정할 수 없습니다")
 
@@ -459,7 +459,7 @@ def doc_recommend(doc_id: int, q: str = "", conn=Depends(_db)):
     datasets, design, _ = DOC.load_inputs(conn, a)
     query, kws = DOC.search_terms(a, datasets, design, cmap)
     cited = {r["source_key"] for r in conn.execute(
-        "SELECT source_key FROM rsch.document WHERE source_cd='PUBMED' AND document_id = ANY(%s)", (list(doc["refs"] or []),))}
+        "SELECT src_idntf_no source_key FROM hdp.ltrt WHERE src_cd='PUBMED' AND ltrt_sn = ANY(%s)", (list(doc["refs"] or []),))}
     linked = []
     for d in datasets:
         for p in P.dataset_papers(conn, d["dataset_id"], limit=5):
@@ -552,6 +552,6 @@ def admin_status(appl_id: int, b: dict = Body(...), conn=Depends(_db)):
     if st not in FLOW + ["반려", "보완요청"]:
         raise HTTPException(400, "상태 값 오류")
     with conn.transaction():
-        conn.execute("UPDATE aply.application SET status_cd=%s, updated_at=now() WHERE application_id=%s", (st, appl_id))
+        conn.execute("UPDATE hdp.utztn_aply SET stts_cd=%s, mdfcn_dt=now() WHERE aply_sn=%s", (st, appl_id))
         S.add_hist(conn, appl_id, st, b.get("memo") or "관리자 처리", "관리자")
     return appl_detail(conn, appl_id)

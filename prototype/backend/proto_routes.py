@@ -21,7 +21,7 @@ router = APIRouter()
 
 def log_if(conn, org, if_type, status, record_cnt=None, nbytes=None, message=None):
     """연계 실행 기록 → cmm.event_log (이벤트 종류 '연계', 대상 = Agent 코드)"""
-    conn.execute("INSERT INTO cmm.event_log (event_type_cd, event_cd, target_txt, status_cd, record_cnt, bytes, message_txt) "
+    conn.execute("INSERT INTO hdp.evt_log (evt_se_cd, evt_cd, trgt_cn, stts_cd, nocs, trsm_cpct, msg_cn) "
                  "VALUES ('연계',%s,%s,%s,%s,%s,%s)", (if_type, org, status, record_cnt, nbytes, message))
 
 
@@ -33,19 +33,19 @@ def key_hash(key: str) -> str:
 
 
 def agent_auth(x_agent_key: str = Header(...), x_org_id: str = Header(...), conn=Depends(db)):
-    row = conn.execute("SELECT api_key_hash FROM cmm.agent WHERE agent_cd=%s", (x_org_id,)).fetchone()
+    row = conn.execute("SELECT cert_hash_no api_key_hash FROM hdp.agt WHERE agt_cd=%s", (x_org_id,)).fetchone()
     if not row or not hmac.compare_digest(row["api_key_hash"], key_hash(x_agent_key)):
         raise HTTPException(401, "Agent 인증 실패")
     return x_org_id
 
 
 def _agent_id(conn, org):
-    return conn.execute("SELECT agent_id FROM cmm.agent WHERE agent_cd=%s", (org,)).fetchone()["agent_id"]
+    return conn.execute("SELECT agt_sn agent_id FROM hdp.agt WHERE agt_cd=%s", (org,)).fetchone()["agent_id"]
 
 
 @router.post("/api/agent/heartbeat", tags=["agent"])
 def heartbeat(body: dict = Body(...), org=Depends(agent_auth), conn=Depends(db)):
-    conn.execute("UPDATE cmm.agent SET last_heartbeat_at=now(), agent_version_txt=%s, status_cd='정상' WHERE agent_cd=%s",
+    conn.execute("UPDATE hdp.agt SET last_lnkg_idnty_dt=now(), agt_ver_nm=%s, stts_cd='정상' WHERE agt_cd=%s",
                  (body.get("version"), org))
     return {"ok": True}
 
@@ -53,8 +53,8 @@ def heartbeat(body: dict = Body(...), org=Depends(agent_auth), conn=Depends(db))
 @router.get("/api/agent/std-terms", tags=["agent"])
 def std_terms(org=Depends(agent_auth), conn=Depends(db)):
     """표준 용어 (코드 그룹 STD_TERM)"""
-    return conn.execute("""SELECT v.code term_id, v.code_nm term_nm, v.match_terms[1] description, v.col_patterns[1] column_nm
-                           FROM cmm.code_value v JOIN cmm.code_set s USING (code_set_id) WHERE s.set_cd='STD_TERM'""").fetchall()
+    return conn.execute("""SELECT v.cd term_id, v.cd_nm term_nm, v.jgmt_word_list[1] description, v.col_ptrn_list[1] column_nm
+                           FROM hdp.cd v JOIN hdp.cd_group s USING (cd_group_sn) WHERE s.cd_group_cd='STD_TERM'""").fetchall()
 
 
 @router.get("/api/agent/concepts", tags=["agent"])
@@ -68,12 +68,12 @@ PII_COL = re.compile(r"(person_source_value|(^|_)(name|nm)$|rrn|jumin|phone|tel|
 
 def _agent_elems(conn, dataset_id):
     """지난번 받은 항목 (현재 버전, 없으면 가장 최근 버전)"""
-    v = conn.execute("""SELECT coalesce(d.current_version_id, (SELECT max(dataset_version_id) FROM meta.dataset_version x
-                                                                  WHERE x.dataset_id=d.dataset_id)) v
-                        FROM meta.dataset d WHERE d.dataset_id=%s""", (dataset_id,)).fetchone()["v"]
+    v = conn.execute("""SELECT coalesce(d.now_ver_sn, (SELECT max(datst_ver_sn) FROM hdp.datst_ver x
+                                                                  WHERE x.datst_sn=d.datst_sn)) v
+                        FROM hdp.datst d WHERE d.datst_sn=%s""", (dataset_id,)).fetchone()["v"]
     return {r["k"]: (r["data_type_txt"], r["column_ko_nm"]) for r in conn.execute(
-        """SELECT t.table_nm||'.'||e.column_nm k, e.data_type_txt, e.column_ko_nm FROM meta.data_element e
-           JOIN meta.data_table t USING (table_id) WHERE t.dataset_version_id=%s""", (v,))} if v else {}
+        """SELECT t.tbl_eng_nm||'.'||e.col_nm k, e.data_frm_nm data_type_txt, e.col_korn_nm column_ko_nm FROM hdp.datst_artcl e
+           JOIN hdp.datst_tbl t USING (datst_tbl_sn) WHERE t.datst_ver_sn=%s""", (v,))} if v else {}
 
 
 @router.post("/api/agent/metadata", tags=["agent"])
@@ -85,7 +85,7 @@ def receive_metadata(p: dict = Body(...), org=Depends(agent_auth), conn=Depends(
     nbytes = len(json.dumps(p, ensure_ascii=False).encode())
     code = f"AGENT-{org}-{p['dataset_key']}"[:40]
     with conn.transaction():
-        prev = conn.execute("SELECT dataset_id FROM meta.dataset WHERE dataset_cd=%s", (code,)).fetchone()
+        prev = conn.execute("SELECT datst_sn dataset_id FROM hdp.datst WHERE datst_cd=%s", (code,)).fetchone()
         old_elems = _agent_elems(conn, prev["dataset_id"]) if prev else {}
         new_elems = {f'{t["table_nm"]}.{e["column_nm"]}': (e["data_type"], e["element_nm"])
                      for t in p["tables"] for e in t["elements"]}
@@ -99,36 +99,36 @@ def receive_metadata(p: dict = Body(...), org=Depends(agent_auth), conn=Depends(
         status = "반려" if leaked else "게시"
         reason = (f"개인정보 의심 항목 포함: {', '.join(leaked)}" if leaked else
                   f"Agent가 개인정보 {len(p.get('pii_findings') or [])}건을 탐지·제외함. 자동 승인")
-        org_nm = conn.execute("SELECT o.org_nm FROM cmm.agent a JOIN cmm.organization o USING (org_id) WHERE a.agent_cd=%s",
+        org_nm = conn.execute("SELECT o.inst_nm org_nm FROM hdp.agt a JOIN hdp.inst o USING (inst_sn) WHERE a.agt_cd=%s",
                               (org,)).fetchone()["org_nm"]
         vid = None
         if not leaked:
             vid = AS.sync_agent(conn, org, org_nm, {**p, "tables": [{**t, "table_kor": TABLE_KOR.get(t["table_nm"], (None, None))[0]}
                                                                 for t in p["tables"]]})
-        ds = conn.execute("SELECT dataset_id FROM meta.dataset WHERE dataset_cd=%s", (code,)).fetchone()
+        ds = conn.execute("SELECT datst_sn dataset_id FROM hdp.datst WHERE datst_cd=%s", (code,)).fetchone()
         ds_id = ds["dataset_id"] if ds else 0
-        version = conn.execute("SELECT version_no FROM meta.dataset_version WHERE dataset_version_id=%s",
+        version = conn.execute("SELECT ver_seq version_no FROM hdp.datst_ver WHERE datst_ver_sn=%s",
                                (vid,)).fetchone()["version_no"] if vid else None
-        conn.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, action_cd, after_json, reason_txt, changed_by)
+        conn.execute("""INSERT INTO hdp.chg_hstry (trgt_tbl_nm, trgt_sn, chg_se_cd, chg_aftr_cn, chg_rsn_cn, chnrg_id)
                         VALUES ('meta.dataset',%s,'검수',%s,%s,'포털 자동 검수')""",
                      (ds_id, Jsonb(p.get("pii_findings") or []), f"{'반려' if leaked else '자동승인'}: {reason} [{code}]"))
         if vid and changed and prev:
-            conn.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, action_cd, after_json, reason_txt, changed_by)
+            conn.execute("""INSERT INTO hdp.chg_hstry (trgt_tbl_nm, trgt_sn, chg_se_cd, chg_aftr_cn, chg_rsn_cn, chnrg_id)
                             VALUES ('meta.dataset',%s,'수정',%s,%s,'Agent')""", (ds_id, Jsonb(diff), f"항목정의서 개정 v{version}"))
         if vid:
             with conn.cursor() as cur:
                 cur.executemany(
-                    """INSERT INTO meta.quality_result (dataset_version_id, table_id, element_id, rule_cd, checked_cnt, error_cnt, error_ratio)
-                       SELECT %(v)s, t.table_id, e.element_id, %(rule)s, %(chk)s, %(err)s, %(ratio)s
+                    """INSERT INTO hdp.qlty_dgns_rslt (datst_ver_sn, datst_tbl_sn, artcl_sn, dgns_rul_cd, insp_nocs, err_nocs, err_rt)
+                       SELECT %(v)s, t.datst_tbl_sn, e.artcl_sn, %(rule)s, %(chk)s, %(err)s, %(ratio)s
                        FROM (SELECT 1) one
-                       LEFT JOIN meta.data_table t ON t.dataset_version_id=%(v)s AND lower(t.table_nm)=lower(split_part(%(tg)s,'.',1))
-                       LEFT JOIN meta.data_element e ON e.table_id=t.table_id AND lower(e.column_nm)=lower(split_part(%(tg)s,'.',2))""",
+                       LEFT JOIN hdp.datst_tbl t ON t.datst_ver_sn=%(v)s AND lower(t.tbl_eng_nm)=lower(split_part(%(tg)s,'.',1))
+                       LEFT JOIN hdp.datst_artcl e ON e.datst_tbl_sn=t.datst_tbl_sn AND lower(e.col_nm)=lower(split_part(%(tg)s,'.',2))""",
                     [{"v": vid, "rule": q["rule_id"], "chk": q["checked_cnt"], "err": q["error_cnt"], "ratio": q["error_ratio"],
                       "tg": q.get("target") or ""} for q in p.get("quality") or []])
                 # 규칙 이름·유형은 코드 그룹 QUALITY_RULE (처음 보는 규칙이면 추가)
                 cur.executemany(
-                    """INSERT INTO cmm.code_value (code_set_id, code, code_nm, domain_cd)
-                       SELECT code_set_id, %s, %s, %s FROM cmm.code_set WHERE set_cd='QUALITY_RULE' ON CONFLICT DO NOTHING""",
+                    """INSERT INTO hdp.cd (cd_group_sn, cd, cd_nm, dmn_cd)
+                       SELECT cd_group_sn, %s, %s, %s FROM hdp.cd_group WHERE cd_group_cd='QUALITY_RULE' ON CONFLICT DO NOTHING""",
                     [(q["rule_id"], q["rule_nm"], q["rule_type"]) for q in p.get("quality") or []])
         log_if(conn, org, "메타데이터 전송", "성공", len(new_elems), nbytes, f"v{version or '-'} {status}")
     summary = f'+{len(diff["added"])} -{len(diff["removed"])} ~{len(diff["changed"])}' if changed else "변경없음"
@@ -141,11 +141,11 @@ ST_API = {"대기": "PENDING", "전송": "SENT", "완료": "DONE", "실패": "ER
 
 @router.get("/api/agent/tasks", tags=["agent"])
 def agent_tasks(org=Depends(agent_auth), conn=Depends(db)):
-    conn.execute("UPDATE cmm.agent SET last_heartbeat_at=now(), status_cd='정상' WHERE agent_cd=%s", (org,))
+    conn.execute("UPDATE hdp.agt SET last_lnkg_idnty_dt=now(), stts_cd='정상' WHERE agt_cd=%s", (org,))
     return conn.execute(
-        "UPDATE aply.cohort_dispatch d SET status_cd='전송', sent_at=now() FROM aply.cohort_query q "
-        "WHERE d.cohort_query_id=q.cohort_query_id AND d.agent_id=%s AND d.status_cd='대기' "
-        "RETURNING d.dispatch_id, d.cohort_query_id AS query_id, coalesce(q.criteria_expanded, q.criteria_json) AS criteria",
+        "UPDATE hdp.cohrt_inq_cnvy d SET stts_cd='전송', trsm_dt=now() FROM hdp.cohrt_inq q "
+        "WHERE d.cohrt_inq_sn=q.cohrt_inq_sn AND d.agt_sn=%s AND d.stts_cd='대기' "
+        "RETURNING d.cnvy_sn dispatch_id, d.cohrt_inq_sn AS query_id, coalesce(q.expn_cnd_cn, q.cnd_cn) AS criteria",
         (_agent_id(conn, org),)).fetchall()
 
 
@@ -154,12 +154,12 @@ def agent_result(dispatch_id: int, body: dict = Body(...), org=Depends(agent_aut
     aid = _agent_id(conn, org)
     if body.get("ok"):
         res = body["result"]
-        conn.execute("UPDATE aply.cohort_dispatch SET status_cd='완료', done_at=now(), result_json=%s, elapsed_ms=%s "
-                     "WHERE dispatch_id=%s AND agent_id=%s", (Jsonb(res), res.get("elapsed_ms"), dispatch_id, aid))
+        conn.execute("UPDATE hdp.cohrt_inq_cnvy SET stts_cd='완료', cmptn_dt=now(), rslt_cn=%s, req_ms=%s "
+                     "WHERE cnvy_sn=%s AND agt_sn=%s", (Jsonb(res), res.get("elapsed_ms"), dispatch_id, aid))
         log_if(conn, org, "코호트 결과 회신", "성공", 1, len(json.dumps(res).encode()), f"dispatch #{dispatch_id}")
     else:
-        conn.execute("UPDATE aply.cohort_dispatch SET status_cd='실패', done_at=now(), error_txt=%s "
-                     "WHERE dispatch_id=%s AND agent_id=%s", (body.get("error"), dispatch_id, aid))
+        conn.execute("UPDATE hdp.cohrt_inq_cnvy SET stts_cd='실패', cmptn_dt=now(), err_cn=%s "
+                     "WHERE cnvy_sn=%s AND agt_sn=%s", (body.get("error"), dispatch_id, aid))
         log_if(conn, org, "코호트 결과 회신", "실패", 0, None, body.get("error"))
     return {"ok": True}
 
@@ -170,14 +170,14 @@ def agent_result(dispatch_id: int, body: dict = Body(...), org=Depends(agent_aut
 @router.get("/api/stats")
 def stats(conn=Depends(db)):
     """서버 준비 확인용 (start_all.bat 이 켜질 때까지 이 주소를 확인함) + 간단 현황"""
-    return conn.execute("""SELECT (SELECT count(*) FROM cmm.organization) orgs, (SELECT count(*) FROM meta.dataset) datasets,
-                                  (SELECT count(*) FROM meta.offering) offerings, (SELECT count(*) FROM meta.data_element) elements,
-                                  (SELECT count(*) FROM cmm.agent) agents""").fetchone()
+    return conn.execute("""SELECT (SELECT count(*) FROM hdp.inst) orgs, (SELECT count(*) FROM hdp.datst) datasets,
+                                  (SELECT count(*) FROM hdp.pvsn) offerings, (SELECT count(*) FROM hdp.datst_artcl) elements,
+                                  (SELECT count(*) FROM hdp.agt) agents""").fetchone()
 
 
-AGENT_STATUS_SQL = """CASE WHEN a.agent_id IS NULL THEN '수동등록'
-                           WHEN a.last_heartbeat_at > now() - interval '60 seconds' THEN '정상'
-                           WHEN a.last_heartbeat_at IS NULL THEN '미접속' ELSE '응답없음' END"""
+AGENT_STATUS_SQL = """CASE WHEN a.agt_sn IS NULL THEN '수동등록'
+                           WHEN a.last_lnkg_idnty_dt > now() - interval '60 seconds' THEN '정상'
+                           WHEN a.last_lnkg_idnty_dt IS NULL THEN '미접속' ELSE '응답없음' END"""
 
 
 @router.get("/api/concepts")
@@ -339,32 +339,32 @@ def cohort_query(body: dict = Body(...), conn=Depends(db)):
     if not (crit.get("include") or crit.get("gender") or crit.get("age_min") or crit.get("age_max")):
         raise HTTPException(400, "조건을 하나 이상 입력하세요")
     agents = [r["agent_id"] for r in conn.execute(
-        "SELECT agent_id FROM cmm.agent WHERE %s::text[] IS NULL OR agent_cd = ANY(%s::text[]) ORDER BY agent_id",
+        "SELECT agt_sn agent_id FROM hdp.agt WHERE %s::text[] IS NULL OR agt_cd = ANY(%s::text[]) ORDER BY agt_sn",
         (body.get("orgs"), body.get("orgs")))]
     with conn.transaction():
         # 화면에서 고른 조건(crit)은 그대로 저장하고, Agent에는 하위 개념까지 펼친 코드 목록을 보낸다
-        qid = conn.execute("""INSERT INTO aply.cohort_query (design_id, nl_txt, criteria_json, criteria_expanded)
-                              VALUES (%s,%s,%s,%s) RETURNING cohort_query_id""",
+        qid = conn.execute("""INSERT INTO hdp.cohrt_inq (rsch_design_sn, orgtxt_cnd_cn, cnd_cn, expn_cnd_cn)
+                              VALUES (%s,%s,%s,%s) RETURNING cohrt_inq_sn cohort_query_id""",
                            (body.get("design_id"), body.get("nl_text"), Jsonb(crit), Jsonb(CR.expand(conn, crit)))).fetchone()["cohort_query_id"]
         for a in agents:
-            conn.execute("INSERT INTO aply.cohort_dispatch (cohort_query_id, agent_id, status_cd) VALUES (%s,%s,'대기')", (qid, a))
+            conn.execute("INSERT INTO hdp.cohrt_inq_cnvy (cohrt_inq_sn, agt_sn, stts_cd) VALUES (%s,%s,'대기')", (qid, a))
     return {"query_id": qid}
 
 
 def cohort_get(conn, query_id):
     """코호트 질의 + 기관별 전달 (화면 모양: query_id · nl_text · criteria · dispatches[org_id · org_nm · status · result …])"""
-    q = conn.execute("""SELECT cohort_query_id query_id, design_id, nl_txt nl_text, criteria_json criteria, criteria_expanded,
-                               requested_by, created_at FROM aply.cohort_query WHERE cohort_query_id=%s""", (query_id,)).fetchone()
+    q = conn.execute("""SELECT cohrt_inq_sn query_id, rsch_design_sn design_id, orgtxt_cnd_cn nl_text, cnd_cn criteria, expn_cnd_cn criteria_expanded,
+                               rqstr_id requested_by, reg_dt created_at FROM hdp.cohrt_inq WHERE cohrt_inq_sn=%s""", (query_id,)).fetchone()
     if not q:
         return None
     q["dispatches"] = conn.execute(f"""
-        SELECT d.dispatch_id, d.cohort_query_id query_id, a.agent_cd org_id, o.org_nm,
-               CASE d.status_cd {' '.join(f"WHEN '{k}' THEN '{v}'" for k, v in ST_API.items())} END status,
-               d.sent_at, d.done_at, d.elapsed_ms, d.result_json result, d.error_txt error_msg, {AGENT_STATUS_SQL} agent_status,
-               extract(epoch FROM (coalesce(d.done_at, now()) - q.created_at)) * 1000 AS wall_ms
-        FROM aply.cohort_dispatch d JOIN aply.cohort_query q USING (cohort_query_id)
-        JOIN cmm.agent a USING (agent_id) JOIN cmm.organization o ON o.org_id = a.org_id
-        WHERE d.cohort_query_id=%s ORDER BY a.agent_cd""", (query_id,)).fetchall()
+        SELECT d.cnvy_sn dispatch_id, d.cohrt_inq_sn query_id, a.agt_cd org_id, o.inst_nm org_nm,
+               CASE d.stts_cd {' '.join(f"WHEN '{k}' THEN '{v}'" for k, v in ST_API.items())} END status,
+               d.trsm_dt sent_at, d.cmptn_dt done_at, d.req_ms elapsed_ms, d.rslt_cn result, d.err_cn error_msg, {AGENT_STATUS_SQL} agent_status,
+               extract(epoch FROM (coalesce(d.cmptn_dt, now()) - q.reg_dt)) * 1000 AS wall_ms
+        FROM hdp.cohrt_inq_cnvy d JOIN hdp.cohrt_inq q USING (cohrt_inq_sn)
+        JOIN hdp.agt a USING (agt_sn) JOIN hdp.inst o ON o.inst_sn = a.inst_sn
+        WHERE d.cohrt_inq_sn=%s ORDER BY a.agt_cd""", (query_id,)).fetchall()
     return q
 
 
@@ -379,31 +379,31 @@ def cohort_status(query_id: int, conn=Depends(db)):
 # ---------------------------------------------------------------- 운영 현황
 @router.get("/api/ops")
 def ops(conn=Depends(db)):
-    agents = conn.execute(f"""SELECT a.agent_cd org_id, o.org_nm, a.agent_version_txt agent_version, a.last_heartbeat_at last_heartbeat,
+    agents = conn.execute(f"""SELECT a.agt_cd org_id, o.inst_nm org_nm, a.agt_ver_nm agent_version, a.last_lnkg_idnty_dt last_heartbeat,
                                      {AGENT_STATUS_SQL} status
-                              FROM cmm.agent a JOIN cmm.organization o USING (org_id) ORDER BY a.agent_cd""").fetchall()
-    logs = conn.execute("""SELECT e.event_id exec_id, e.occurred_at exec_at, e.target_txt org_id, coalesce(o.org_nm, e.target_txt) org_nm,
-                                  e.event_cd if_type, e.status_cd status, e.record_cnt, e.bytes, e.message_txt message
-                           FROM cmm.event_log e LEFT JOIN cmm.agent a ON a.agent_cd = e.target_txt
-                           LEFT JOIN cmm.organization o ON o.org_id = a.org_id
-                           WHERE e.event_type_cd = '연계' ORDER BY e.event_id DESC LIMIT 40""").fetchall()
+                              FROM hdp.agt a JOIN hdp.inst o USING (inst_sn) ORDER BY a.agt_cd""").fetchall()
+    logs = conn.execute("""SELECT e.evt_sn exec_id, e.ocrn_dt exec_at, e.trgt_cn org_id, coalesce(o.inst_nm, e.trgt_cn) org_nm,
+                                  e.evt_cd if_type, e.stts_cd status, e.nocs record_cnt, e.trsm_cpct bytes, e.msg_cn message
+                           FROM hdp.evt_log e LEFT JOIN hdp.agt a ON a.agt_cd = e.trgt_cn
+                           LEFT JOIN hdp.inst o ON o.inst_sn = a.inst_sn
+                           WHERE e.evt_se_cd = '연계' ORDER BY e.evt_sn DESC LIMIT 40""").fetchall()
     # 품질 진단: Agent 데이터셋의 현재 버전 결과 (규칙 이름·유형은 코드 그룹 QUALITY_RULE). 품질점수 = 100 × (1 − 평균 오류 비율)
     quality = conn.execute("""
-        SELECT d.dataset_id, coalesce(s.title, d.dataset_cd) title, o.org_nm,
-               round(100 * (1 - avg(r.error_ratio) OVER (PARTITION BY d.dataset_id)), 1) quality_score,
-               r.rule_cd rule_id, cv.code_nm rule_nm, cv.domain_cd rule_type,
-               coalesce(t.table_nm || coalesce('.' || e.column_nm, ''), '-') target, r.checked_cnt, r.error_cnt, r.error_ratio
-        FROM meta.dataset d JOIN meta.dataset_version v ON v.dataset_version_id = d.current_version_id
-        JOIN meta.quality_result r ON r.dataset_version_id = v.dataset_version_id
-        LEFT JOIN meta.data_table t ON t.table_id = r.table_id LEFT JOIN meta.data_element e ON e.element_id = r.element_id
-        LEFT JOIN cmm.organization o ON o.org_id = v.provider_org_id
-        LEFT JOIN cmm.code_value cv ON cv.code = r.rule_cd AND cv.code_set_id = (SELECT code_set_id FROM cmm.code_set WHERE set_cd='QUALITY_RULE')
-        LEFT JOIN LATERAL (SELECT x.title FROM srch.search_doc x WHERE x.dataset_id = d.dataset_id LIMIT 1) s ON TRUE
-        WHERE d.lv3_source_ref LIKE 'agent:%%' ORDER BY d.dataset_id, r.rule_cd""").fetchall()
-    reviews = conn.execute("""SELECT l.audit_id review_id, l.changed_at reviewed_at, coalesce(s.title, d.dataset_cd, '(등록 안 됨)') title,
-                                     split_part(l.reason_txt, ':', 1) result, trim(substr(l.reason_txt, strpos(l.reason_txt, ':') + 1)) reason
-                              FROM cmm.audit_log l LEFT JOIN meta.dataset d ON d.dataset_id = l.entity_id
-                              LEFT JOIN LATERAL (SELECT x.title FROM srch.search_doc x WHERE x.dataset_id = d.dataset_id LIMIT 1) s ON TRUE
-                              WHERE l.entity_nm = 'meta.dataset' AND l.action_cd = '검수' ORDER BY l.audit_id DESC LIMIT 10""").fetchall()
+        SELECT d.datst_sn dataset_id, coalesce(s.title, d.datst_cd) title, o.inst_nm org_nm,
+               round(100 * (1 - avg(r.err_rt) OVER (PARTITION BY d.datst_sn)), 1) quality_score,
+               r.dgns_rul_cd rule_id, cv.cd_nm rule_nm, cv.dmn_cd rule_type,
+               coalesce(t.tbl_eng_nm || coalesce('.' || e.col_nm, ''), '-') target, r.insp_nocs checked_cnt, r.err_nocs error_cnt, r.err_rt error_ratio
+        FROM hdp.datst d JOIN hdp.datst_ver v ON v.datst_ver_sn = d.now_ver_sn
+        JOIN hdp.qlty_dgns_rslt r ON r.datst_ver_sn = v.datst_ver_sn
+        LEFT JOIN hdp.datst_tbl t ON t.datst_tbl_sn = r.datst_tbl_sn LEFT JOIN hdp.datst_artcl e ON e.artcl_sn = r.artcl_sn
+        LEFT JOIN hdp.inst o ON o.inst_sn = v.pvsn_inst_sn
+        LEFT JOIN hdp.cd cv ON cv.cd = r.dgns_rul_cd AND cv.cd_group_sn = (SELECT cd_group_sn code_set_id FROM hdp.cd_group WHERE cd_group_cd='QUALITY_RULE')
+        LEFT JOIN LATERAL (SELECT x.ttl title FROM hdp.srch_doc x WHERE x.datst_sn = d.datst_sn LIMIT 1) s ON TRUE
+        WHERE d.sou_lnkg_nm LIKE 'agent:%%' ORDER BY d.datst_sn, r.dgns_rul_cd""").fetchall()
+    reviews = conn.execute("""SELECT l.chg_hstry_sn review_id, l.chg_dt reviewed_at, coalesce(s.title, d.datst_cd, '(등록 안 됨)') title,
+                                     split_part(l.chg_rsn_cn, ':', 1) result, trim(substr(l.chg_rsn_cn, strpos(l.chg_rsn_cn, ':') + 1)) reason
+                              FROM hdp.chg_hstry l LEFT JOIN hdp.datst d ON d.datst_sn = l.trgt_sn
+                              LEFT JOIN LATERAL (SELECT x.ttl title FROM hdp.srch_doc x WHERE x.datst_sn = d.datst_sn LIMIT 1) s ON TRUE
+                              WHERE l.trgt_tbl_nm = 'meta.dataset' AND l.chg_se_cd = '검수' ORDER BY l.chg_hstry_sn DESC LIMIT 10""").fetchall()
     return {"agents": agents, "logs": logs, "quality": quality, "reviews": reviews,
             "now": datetime.now(timezone.utc)}

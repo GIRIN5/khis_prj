@@ -501,9 +501,9 @@ def cmd_fill(a):
         conn.execute(ddl())
         conn.commit()
         ids = [r[0] for r in conn.execute(f"""
-            SELECT DISTINCT d.source_key FROM rsch.document d
-             WHERE d.source_cd = 'PUBMED' AND d.source_key ~ '^[0-9]+$'
-               AND NOT EXISTS (SELECT 1 FROM {SCHEMA}.pm_article a WHERE a.pmid = d.source_key)""").fetchall()]
+            SELECT DISTINCT d.src_idntf_no source_key FROM hdp.ltrt d
+             WHERE d.src_cd = 'PUBMED' AND d.src_idntf_no ~ '^[0-9]+$'
+               AND NOT EXISTS (SELECT 1 FROM {SCHEMA}.pm_article a WHERE a.pmid = d.src_idntf_no)""").fetchall()]
     print(f"pmd 에 없는 PubMed 논문 {len(ids):,}건")
     if not ids or a.dry:
         return

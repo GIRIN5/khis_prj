@@ -184,12 +184,12 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 17
 .fopt { font-size: 15px; padding: 5px 0; }
 .fopt .n { background: #fff; border-radius: 100px; }
 .ds-list { gap: 12px; }
-.dcard { border-radius: 24px; border: 1px solid var(--border); box-shadow: none; padding: 26px 28px; }
+.dcard { border-radius: 20px; border: 1px solid var(--border); box-shadow: none; padding: 18px 24px; }   /* 12/7 높이 줄임 (26px 28px → 18px 24px) */
 .dcard:hover { border-color: var(--accent); transform: none; }
 .dcard .ttl { font-size: 21px; font-weight: 700; color: var(--ink); letter-spacing: -0.03em; }
 .dcard2 { grid-template-columns: 1fr 140px; gap: 24px; }
 .dcard2 .sub { font-size: 14px; color: var(--muted); }
-.dcard2 .meta2 { border-top: 0; padding-top: 4px; font-size: 14px; }
+.dcard2 .meta2 { border-top: 0; padding-top: 0; margin-top: 8px; font-size: 14px; }
 .dcard2 .meta2 .ch { color: var(--text-2); font-weight: 500; }
 .dcard2 .meta2 .pp { color: var(--primary); font-weight: 700; }
 .dcard2 .dc-side { justify-content: center; }
@@ -382,7 +382,7 @@ body, .app { background: var(--frame); }
 .dcard2 .meta2 .pp b { color: var(--primary); }
 
 /* 결과 카드 요약 설명 (C-14, 11/30 가안) — 2줄까지 */
-.dcard2 .dsum { margin-top: 10px; font-size: 14px; color: var(--text-2); line-height: 1.65; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dcard2 .dsum { margin-top: 6px; font-size: 14px; color: var(--text-2); line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* 상세 화면 여백 (11/30) — 상단 숫자 칸 ↔ 개요, 마지막 카드 ↔ 하단 영역 간격 축소 */
 .dhero-in { padding-bottom: 20px; }
@@ -437,11 +437,12 @@ h4.ig-title { background: var(--tint); padding: 8px 12px; border-radius: 8px; ma
 
 /* 12/1 연구정보 논문 칸: 논문 하나 = 배경 있는 칸 하나 (의정원 프로토타입 방식) */
 .plist2 { display: flex; flex-direction: column; gap: 10px; }
-.pcard.pcard2 { background: #F4F7FC; border: 1px solid #E3EAF4; border-radius: 12px; padding: 14px 18px; border-bottom: 1px solid #E3EAF4; }
+.pcard.pcard2 { background: #F8FAFD; border: 1px solid #E6ECF5; border-radius: 12px; padding: 14px 18px; border-bottom: 1px solid #E6ECF5; }   /* 12/7 연구정보 · 상세 공통 (예전 #F4F7FC 와 흰색 사이) */
 .pcard.pcard2:hover { border-color: #C9D6EA; }
 .pcard2 .pt { font-size: 15px; line-height: 1.45; }
 .pcard2 .pt a { color: var(--ink); text-decoration: none; }
 .pcard2 .pt a:hover { color: var(--accent); text-decoration: underline; }
+.pcard2 .pt .src { display: inline-block; margin-left: 8px; font-size: 11.5px; font-weight: 700; color: var(--primary); background: var(--surface-2); border-radius: 6px; padding: 1px 7px; line-height: 18px; vertical-align: 2px; white-space: nowrap; }
 .pcard2 .pt2 { color: var(--text-2); font-size: 13px; margin-top: 2px; }
 .pcard2 .ps { margin: 6px 0 4px; }
 .pcard2 .pm { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
@@ -463,3 +464,7 @@ h4.ig-title { background: var(--tint); padding: 8px 12px; border-radius: 8px; ma
 .rs-pop .rs-ds { display: flex; flex-wrap: wrap; gap: 6px; }
 .rs-pop .rs-ds a { background: #EEF3FA; border-radius: 100px; padding: 4px 12px; font-size: 13px; color: var(--accent); cursor: pointer; text-decoration: none; }
 .rs-pop .rs-ds a span { color: var(--muted); margin-left: 4px; }
+
+/* 12/7 데이터셋 카드 간격 줄임: 제목 위아래 · 키워드 위 */
+.dcard2 .ttl { margin: 4px 0 2px; }
+.dcard2 .kws { margin-top: 6px; }

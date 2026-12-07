@@ -32,12 +32,12 @@ def detect_type(text: str):
     return "중개포털", []
 
 
-TPL_SQL = """SELECT template_cd template_id, template_nm, doc_type_cd doc_type, apply_to_txt apply_to, sections_json sections,
-                    version_no version, updated_at FROM aply.doc_template"""
+TPL_SQL = """SELECT tmplt_cd template_id, tmplt_nm template_nm, doc_type_cd doc_type, aplcn_trgt_cn apply_to, sect_cn sections,
+                    ver_seq version, mdfcn_dt updated_at FROM hdp.doc_tmplt"""
 
 
 def template(conn, template_id):
-    return conn.execute(TPL_SQL + " WHERE template_cd=%s", (template_id,)).fetchone()
+    return conn.execute(TPL_SQL + " WHERE tmplt_cd=%s", (template_id,)).fetchone()
 
 
 def pick_template(conn, doc_type, request_type):
@@ -66,23 +66,23 @@ def appl_versions(conn, appl):
     if not ids:
         return []
     cur = {r["dataset_id"]: r["current_version_id"] for r in conn.execute(
-        "SELECT dataset_id, current_version_id FROM meta.dataset WHERE dataset_id = ANY(%s)", (ids,))}
+        "SELECT datst_sn dataset_id, now_ver_sn current_version_id FROM hdp.datst WHERE datst_sn = ANY(%s)", (ids,))}
     return [cur[i] for i in ids if cur.get(i)]
 
 
-DESIGN_SQL = """SELECT r.design_id, r.intent_txt intent_text, r.design_json design, r.validation_json validation,
-       r.size_check_json size_check, r.ai_call_id, r.created_by, r.created_at, r.updated_at,
-       (SELECT min(q.cohort_query_id) FROM aply.cohort_query q WHERE q.design_id = r.design_id
-         AND coalesce(q.nl_txt, '') NOT LIKE '[연구설계 #%%') cohort_query_id,
-       (SELECT json_build_object('call_id', c.call_id, 'model_id', c.model_cd, 'endpoint_id', c.endpoint_cd, 'model_name', e.model_nm,
-                                 'latency_ms', c.latency_ms, 'fallback', c.fallback_rank > 0)
-        FROM ai.call_log c LEFT JOIN ai.endpoint e ON e.endpoint_cd = c.endpoint_cd WHERE c.call_id = r.ai_call_id) ai_meta
-FROM aply.research_design r"""
+DESIGN_SQL = """SELECT r.rsch_design_sn design_id, r.rsch_prps_cn intent_text, r.design_cn design, r.vrfc_rslt_cn validation,
+       r.trgt_scl_cn size_check, r.clot_sn ai_call_id, r.rgtr_id created_by, r.reg_dt created_at, r.mdfcn_dt updated_at,
+       (SELECT min(q.cohrt_inq_sn) FROM hdp.cohrt_inq q WHERE q.rsch_design_sn = r.rsch_design_sn
+         AND coalesce(q.orgtxt_cnd_cn, '') NOT LIKE '[연구설계 #%%') cohort_query_id,
+       (SELECT json_build_object('call_id', c.clot_sn, 'model_id', c.task_mdl_cd, 'endpoint_id', c.mdl_lnkg_cd, 'model_name', e.mdl_nm,
+                                 'latency_ms', c.rspns_hr_ms, 'fallback', c.lnkg_rnk > 0)
+        FROM hdp.clot_log c LEFT JOIN hdp.mdl_lnkg e ON e.mdl_lnkg_cd = c.mdl_lnkg_cd WHERE c.clot_sn = r.clot_sn) ai_meta
+FROM hdp.rsch_design r"""
 
 
 def design_get(conn, design_id):
     """연구 설계 (화면 모양). 출발한 코호트 질의 = 이 설계에 연결된 질의 중 '모수 확인'용이 아닌 첫 질의"""
-    return conn.execute(DESIGN_SQL + " WHERE r.design_id=%s", (design_id,)).fetchone() if design_id else None
+    return conn.execute(DESIGN_SQL + " WHERE r.rsch_design_sn=%s", (design_id,)).fetchone() if design_id else None
 
 
 def load_inputs(conn, appl):
@@ -252,9 +252,9 @@ def edit_ratio(a, b):
 
 # ------------------------------------------------------------------ 피드백 (연구자 수정 학습)
 def feedback(conn, template_id):
-    rows = conn.execute("""SELECT e.section_key, e.edit_ratio, e.human_txt human_text FROM aply.doc_edit e
-                           JOIN aply.application_doc d USING (app_doc_id) WHERE d.template_cd=%s
-                           ORDER BY e.edit_id DESC LIMIT 200""", (template_id,)).fetchall()
+    rows = conn.execute("""SELECT e.sect_nm section_key, e.mdfcn_rt edit_ratio, e.last_cn human_text FROM hdp.doc_mdfcn_hstry e
+                           JOIN hdp.aply_doc d USING (aply_doc_sn) WHERE d.tmplt_cd=%s
+                           ORDER BY e.mdfcn_sn DESC LIMIT 200""", (template_id,)).fetchall()
     agg = {}
     for r in rows:
         a = agg.setdefault(r["section_key"], {"sum": 0.0, "n": 0, "examples": []})
@@ -271,11 +271,11 @@ def record_edits(conn, doc, model_lookup=None):
     for s in doc["sections"]:
         if not s.get("ai_text") or s["content"] == s["ai_text"]:
             continue
-        dup = conn.execute("""SELECT 1 FROM aply.doc_edit WHERE app_doc_id=%s AND section_key=%s AND human_txt=%s""",
+        dup = conn.execute("""SELECT 1 FROM hdp.doc_mdfcn_hstry WHERE aply_doc_sn=%s AND sect_nm=%s AND last_cn=%s""",
                            (doc["doc_id"], s["key"], s["content"])).fetchone()
         if dup:
             continue
-        conn.execute("""INSERT INTO aply.doc_edit (app_doc_id, section_key, ai_txt, human_txt, edit_ratio, ai_call_id)
+        conn.execute("""INSERT INTO hdp.doc_mdfcn_hstry (aply_doc_sn, sect_nm, ai_rcmdtn_cn, last_cn, mdfcn_rt, clot_sn)
                         VALUES (%s,%s,%s,%s,%s,%s)""",
                      (doc["doc_id"], s["key"], s["ai_text"], s["content"], edit_ratio(s["ai_text"], s["content"]),
                       (s.get("ai") or {}).get("call_id")))
@@ -312,8 +312,8 @@ def sec_by(s):
 
 
 def appl_docs(conn, appl_id):
-    return conn.execute("""SELECT app_doc_id doc_id, doc_type_cd doc_type, sections_json sections FROM aply.application_doc
-                           WHERE application_id=%s AND is_current ORDER BY app_doc_id""", (appl_id,)).fetchall()
+    return conn.execute("""SELECT aply_doc_sn doc_id, doc_type_cd doc_type, sect_cn sections FROM hdp.aply_doc
+                           WHERE aply_sn=%s AND (now_yn = 'Y') ORDER BY aply_doc_sn""", (appl_id,)).fetchall()
 
 
 def other_sections(all_docs, doc_id, key):

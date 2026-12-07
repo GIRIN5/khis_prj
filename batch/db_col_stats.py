@@ -14,7 +14,7 @@ from psycopg import sql
 
 from backend.core import config
 
-SCHEMAS = ("ai", "aply", "cmm", "meta", "rsch", "srch", "public")
+SCHEMAS = ("hdp", "public")   # 12/7 V0013: 스키마 하나로
 COLS = """SELECT n.nspname s, c.relname t, a.attname col, format_type(a.atttypid, a.atttypmod) typ
             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped

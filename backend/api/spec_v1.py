@@ -107,8 +107,8 @@ def _int(request, name, lo=None, hi=None, default=None):
 
 def _themes(conn):
     """주제 코드 ↔ 이름 (공통코드 THEME). 코드표에 없으면 이름을 코드로"""
-    rows = conn.execute("""SELECT v.code, v.code_nm FROM cmm.code_value v JOIN cmm.code_set s USING (code_set_id)
-                           WHERE s.set_cd = 'THEME' AND v.is_active""").fetchall()
+    rows = conn.execute("""SELECT v.cd code, v.cd_nm code_nm FROM hdp.cd v JOIN hdp.cd_group s USING (cd_group_sn)
+                           WHERE s.cd_group_cd = 'THEME' AND (v.use_yn = 'Y')""").fetchall()
     return {r["code_nm"]: r["code"] for r in rows}
 
 
@@ -136,8 +136,8 @@ def _item(r):
 def _org_alias(conn, tokens):
     """검색어 단어 중 기관 줄임말 · 다른 이름 → {input, name} (첫 번째 하나)"""
     for t in tokens:
-        r = conn.execute("""SELECT o.org_nm FROM cmm.org_name n JOIN cmm.organization o USING (org_id)
-                            WHERE lower(n.org_nm) = %s AND n.is_search AND o.is_active AND n.org_nm <> o.org_nm LIMIT 1""", (t,)).fetchone()
+        r = conn.execute("""SELECT o.inst_nm org_nm FROM hdp.inst_nm_list n JOIN hdp.inst o USING (inst_sn)
+                            WHERE lower(n.inst_nm) = %s AND (n.srch_use_yn = 'Y') AND (o.use_yn = 'Y') AND n.inst_nm <> o.inst_nm LIMIT 1""", (t,)).fetchone()
         if r:
             return {"input": t, "name": r["org_nm"]}
     return None

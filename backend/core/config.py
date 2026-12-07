@@ -99,12 +99,12 @@ NIGHTLY_REFRESH_AT = os.getenv("NIGHTLY_REFRESH_AT", "03:00").strip()
 
 
 def v03_installed() -> bool:
-    """포털 DB가 이미 DB 설계 v0.3(cmm·meta·srch·rsch·aply·ai)으로 전환됐는지.
+    """포털 DB가 이미 DB 설계 v0.3(com·mtdt·srch·rsch·aply·ai — 12/7 V0011 표준 이름)으로 전환됐는지.
     옛 설치·보강 스크립트(setup_db --reset · upgrade · setup_ai · setup_meta)는 v0.2용이라 v0.3 DB에서는 실행을 막는다."""
     import psycopg
     try:
         with psycopg.connect(dsn(PORTAL_DB), connect_timeout=5) as c:
-            return bool(c.execute("SELECT to_regclass('cmm.agent') IS NOT NULL AND to_regclass('aply.application_doc') IS NOT NULL").fetchone()[0])
+            return bool(c.execute("SELECT to_regclass('hdp.agt') IS NOT NULL AND to_regclass('hdp.aply_doc') IS NOT NULL").fetchone()[0])
     except Exception:  # noqa: BLE001 - DB가 없으면 v0.3 아님
         return False
 

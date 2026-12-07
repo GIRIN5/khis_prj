@@ -32,17 +32,17 @@ from backend.core import config
 OUT = config.ROOT / "data" / "papers_work" / "link_review"
 KCI_URL = "https://www.kci.go.kr/kciportal/ci/sereArticleSearch/ciSereArtiView.kci?sereArticleSearchBean.artiId="
 COLS = ["번호", "구분", "데이터", "논문 제목", "영문 제목", "연도", "학술지", "원문", "판정 근거", "초록 (앞부분)", "사람 판정", "메모", "dataset_id", "document_id"]
-BASE = """SELECT dd.dataset_id, dd.document_id, dd.judged_by_cd, coalesce(dd.evidence_txt, dd.judge_reason_txt) reason,
-                 d.source_cd, d.source_key, d.title, d.title_en, d.pub_yr, d.venue_nm, d.abstract_txt,
-                 coalesce((SELECT title FROM srch.search_doc s WHERE s.dataset_id = dd.dataset_id LIMIT 1), ds.dataset_cd) ds_title
-          FROM rsch.dataset_document dd JOIN rsch.document d USING (document_id) JOIN meta.dataset ds USING (dataset_id)"""
+BASE = """SELECT dd.datst_sn dataset_id, dd.ltrt_sn document_id, dd.jgmt_mnbd_cd judged_by_cd, coalesce(dd.bss_cn, dd.jgmt_rsn_cn) reason,
+                 d.src_cd source_cd, d.src_idntf_no source_key, d.ttl title, d.eng_ttl title_en, (d.pblcn_yr)::int pub_yr, d.ispl_nm venue_nm, d.abst_cn abstract_txt,
+                 coalesce((SELECT ttl title FROM hdp.srch_doc s WHERE s.datst_sn = dd.datst_sn LIMIT 1), ds.datst_cd) ds_title
+          FROM hdp.datst_ltrt dd JOIN hdp.ltrt d USING (ltrt_sn) JOIN hdp.datst ds USING (datst_sn)"""
 WHO = "연결 표본 검수"
 
 
 def make(conn, n):
     rnd = random.Random(int(date.today().strftime("%y%m%d")))
-    pub = conn.execute(BASE + " WHERE dd.verdict_cd = '확인' AND dd.approval_cd IS NULL AND NOT d.is_retracted "
-                              "AND dd.judged_by_cd IN ('규칙', 'AI')").fetchall()
+    pub = conn.execute(BASE + " WHERE dd.jgmt_cd = '확인' AND dd.aprv_cd IS NULL AND NOT (d.rcntt_yn = 'Y') "
+                              "AND dd.jgmt_mnbd_cd IN ('규칙', 'AI')").fetchall()
     grp = defaultdict(list)
     for r in pub:
         g = "AI" if r["judged_by_cd"] == "AI" else f"규칙·{'KCI' if r['source_cd'] == 'KCI' else 'PubMed'}"
@@ -51,7 +51,7 @@ def make(conn, n):
     for g in ("규칙·KCI", "규칙·PubMed", "AI"):
         for r in rnd.sample(grp[g], min(n, len(grp[g]))):
             sample.append((g, r))
-    hold = conn.execute(BASE + " WHERE dd.verdict_cd = '보류' AND dd.memo_txt LIKE 'KCI 검색식%%' ORDER BY ds_title, d.pub_yr DESC").fetchall()
+    hold = conn.execute(BASE + " WHERE dd.jgmt_cd = '보류' AND dd.memo_cn LIKE 'KCI 검색식%%' ORDER BY ds_title, (d.pblcn_yr)::int DESC").fetchall()
     print("■ 자동 분류 공개 연결:", ", ".join(f"{g} {len(v):,}" for g, v in sorted(grp.items())))
     print(f"■ 표본 {len(sample)}건 · 보류 {len(hold)}건")
 
@@ -137,17 +137,17 @@ def load(conn, path, apply):
         print("DB에 반영하려면 --apply 를 붙여 다시 실행"); return
     ds_ids = set()
     for ds, doc, verdict, appr, memo in todo:
-        conn.execute("""UPDATE rsch.dataset_document SET verdict_cd = %s, judged_by_cd = '사람', judged_at = now(),
-                               judge_reason_txt = left(coalesce(%s, judge_reason_txt), 200),
-                               approval_cd = %s, approved_by = CASE WHEN %s::text IS NULL THEN NULL ELSE %s END,
-                               approved_at = CASE WHEN %s::text IS NULL THEN NULL ELSE now() END,
-                               memo_txt = coalesce(memo_txt || ' / ', '') || %s
-                        WHERE dataset_id = %s AND document_id = %s""",
+        conn.execute("""UPDATE hdp.datst_ltrt SET jgmt_cd = %s, jgmt_mnbd_cd = '사람', jgmt_dt = now(),
+                               jgmt_rsn_cn = left(coalesce(%s, jgmt_rsn_cn), 200),
+                               aprv_cd = %s, autzr_id = CASE WHEN %s::text IS NULL THEN NULL ELSE %s END,
+                               aprv_dt = CASE WHEN %s::text IS NULL THEN NULL ELSE now() END,
+                               memo_cn = coalesce(memo_cn || ' / ', '') || %s
+                        WHERE datst_sn = %s AND ltrt_sn = %s""",
                      (verdict, "표본 검수: 틀림" if verdict == "제외" else None, appr, appr, WHO, appr,
                       f"{date.today():%m/%d} 표본 검수 {verdict}" + (f" ({memo})" if memo else ""), int(ds), int(doc)))
         ds_ids.add(int(ds))
     if ds_ids:
-        conn.execute("CALL srch.refresh_search_safe(%s::bigint[], %s, %s, %s)", (sorted(ds_ids), "논문 연결 표본 검수", WHO, False))
+        conn.execute("CALL hdp.refresh_search_safe(%s::bigint[], %s, %s, %s)", (sorted(ds_ids), "논문 연결 표본 검수", WHO, False))
     print(f"■ 반영 완료 ({len(ds_ids)}개 데이터셋 논문 수 다시 셈)")
 
 

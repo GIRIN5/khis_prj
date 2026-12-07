@@ -2,6 +2,9 @@
 
   python -m batch.db_dump              hdp_portal 전체(구조+데이터)를 data/dump/ 에 저장
   python -m batch.db_dump --schema     구조만 (테이블 정의·인덱스 등, 데이터 없음)
+  python -m batch.db_dump --only 스키마 [스키마 ...]   지정한 스키마만 (예: 지우기 전 v02_* 백업, 12/7)
+  python -m batch.db_dump --upload     서버 DB에 올릴 파일 두 개 — ① 포털 스키마(hdp) ② 적용 기록(public.schema_migration)
+                                       소유자 · 권한 정보 없이 (kci · pmd · 확장 기능은 넣지 않음, 12/7)
 
 · 형식: pg_dump 사용자 지정 형식(.dump, 압축됨). 되살릴 때는 pg_restore 를 씀 (아래 RESTORE 참고)
 · 대상: 포털 DB(PORTAL_DB, 기본 hdp_portal) 하나. 외부 DB(pmd, kci)는 넣지 않음
@@ -12,6 +15,7 @@ RESTORE (새 빈 DB에 되살리기 예시):
   pg_restore -U postgres -d hdp_portal_restore --no-owner 파일.dump
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,34 +35,51 @@ def find_pg_dump():
     return str(found[0]) if found else None
 
 
+UPLOAD_SCHEMAS = ["hdp"]   # batch.db_migrate.SCHEMAS 와 같게 (12/7 V0013: 스키마 하나로)
+
+
 def main(argv):
     schema_only = "--schema" in argv
+    upload = "--upload" in argv
+    only = argv[argv.index("--only") + 1:] if "--only" in argv else []
+    only = [a for a in only if not a.startswith("--")]
+    if "--only" in argv and not only:
+        print("--only 뒤에 스키마 이름을 적어 주세요 (예: --only v02_cmm v02_meta)")
+        return 1
     exe = find_pg_dump()
     if not exe:
         print("pg_dump 를 찾을 수 없습니다 (PostgreSQL bin 폴더를 PATH 에 추가)")
         return 1
     OUT.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%y%m%d_%H%M")
-    path = OUT / f"{config.PORTAL_DB}_{'구조_' if schema_only else ''}{stamp}.dump"
-    cmd = [exe, "-h", str(config.PGHOST), "-p", str(config.PGPORT), "-U", str(config.PGUSER),
-           "-d", config.PORTAL_DB, "-Fc", "--no-owner", "-f", str(path)]
-    if schema_only:
-        cmd.append("--schema-only")
+    tag = ("_".join(only) + "_" if only else "") + ("구조_" if schema_only else "")
+    base = [exe, "-h", str(config.PGHOST), "-p", str(config.PGPORT), "-U", str(config.PGUSER),
+            "-d", config.PORTAL_DB, "-Fc", "--no-owner"] + (["--schema-only"] if schema_only else [])
+    if upload:
+        # pg_dump 는 -t 와 -n 을 같이 주면 -t 에 맞는 테이블만 뽑음 → 파일 두 개로 나눔 (12/7)
+        jobs = [(OUT / f"{config.PORTAL_DB}_업로드1_포털_{stamp}.dump",
+                 ["--no-privileges"] + sum([["-n", x] for x in UPLOAD_SCHEMAS], [])),
+                (OUT / f"{config.PORTAL_DB}_업로드2_적용기록_{stamp}.dump",
+                 ["--no-privileges", "-t", "public.schema_migration"])]
+    else:
+        jobs = [(OUT / f"{config.PORTAL_DB}_{tag}{stamp}.dump", sum([["-n", x] for x in only], []))]
     env = dict(os.environ, PGPASSWORD=config.PGPASSWORD or "")
-    print(f"덤프 시작: {config.PORTAL_DB} @ {config.PGHOST}:{config.PGPORT} → {path.name}")
-    r = subprocess.run(cmd, env=env)
-    if r.returncode != 0 or not path.exists():
-        print("덤프 실패 (위 pg_dump 메시지 확인)")
-        return 1
-    mb = path.stat().st_size / 1024 / 1024
-    print(f"완료: {path}  ({mb:.1f} MB)")
-    # 들어간 테이블 수 확인 (pg_restore --list 로 목차만 읽음)
     rest = Path(exe).with_name("pg_restore" + (".exe" if exe.endswith(".exe") else ""))
-    if rest.exists() or shutil.which("pg_restore"):
-        lst = subprocess.run([str(rest) if rest.exists() else "pg_restore", "-l", str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
-        n_tab = sum(1 for l in lst.stdout.splitlines() if " TABLE " in l and " TABLE DATA " not in l)
-        n_dat = sum(1 for l in lst.stdout.splitlines() if " TABLE DATA " in l)
-        print(f"목차: 테이블 {n_tab}개 · 데이터 {n_dat}개")
+    rest = str(rest) if rest.exists() else shutil.which("pg_restore")
+    toc = re.compile(r"^\d+; \d+ \d+ (TABLE DATA|TABLE) ")
+    for path, extra in jobs:
+        print(f"덤프 시작: {config.PORTAL_DB} @ {config.PGHOST}:{config.PGPORT} → {path.name}")
+        r = subprocess.run(base + extra + ["-f", str(path)], env=env)
+        if r.returncode != 0 or not path.exists():
+            print("덤프 실패 (위 pg_dump 메시지 확인)")
+            return 1
+        mb = path.stat().st_size / 1024 / 1024
+        print(f"완료: {path}  ({mb:.1f} MB)")
+        # 들어간 테이블 수 확인 (pg_restore --list 로 목차만 읽음)
+        if rest:
+            lst = subprocess.run([rest, "-l", str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            kinds = [m.group(1) for m in map(toc.match, lst.stdout.splitlines()) if m]
+            print(f"목차: 테이블 {kinds.count('TABLE')}개 · 데이터 {kinds.count('TABLE DATA')}개")
     return 0
 
 

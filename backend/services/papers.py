@@ -48,8 +48,8 @@ def english_terms(conn, q):
 def _authors(conn, pmids):
     """저자: 게시 대상 문서(rsch.document_author) 우선, 없으면 PubMed 원본(pmd.pm_author)"""
     out = {}
-    for r in conn.execute("""SELECT p.source_key pmid, a.author_no, a.full_nm nm, a.affiliation_txt aff, a.org_nm org, a.researcher_id rid FROM rsch.document p
-                             JOIN rsch.document_author a USING (document_id) WHERE p.source_key = ANY(%s)
+    for r in conn.execute("""SELECT p.src_idntf_no pmid, a.aut_seq author_no, a.whol_nm nm, a.ogdp_cn aff, a.inst_nm org, a.rscr_sn rid FROM hdp.ltrt p
+                             JOIN hdp.ltrt_aut a USING (ltrt_sn) WHERE p.src_idntf_no = ANY(%s)
                              ORDER BY 1, 2""", (list(pmids),)).fetchall():
         out.setdefault(r["pmid"], []).append({"name": r["nm"], "aff": r["aff"], "org": r["org"], "rid": r["rid"]})   # rid: 연구자(이름 누르면 그 연구자 논문)
     rest = [x for x in pmids if x not in out and str(x).isdigit()]          # PubMed 원본은 PMID(숫자)만 — KCI 'ART…' 제외
@@ -67,19 +67,19 @@ def _authors(conn, pmids):
 
 
 # 공개 기준 (11/19): 판정 '확인'이면 공개, 담당자가 '반려'한 것만 숨김. 사람이 승인한 것은 '검수 완료', 나머지는 '자동 분류'로 표시
-PUBLIC = "dp.verdict_cd='확인' AND coalesce(dp.approval_cd,'')<>'반려'"
+PUBLIC = "dp.jgmt_cd='확인' AND coalesce(dp.aprv_cd,'')<>'반려'"
 
 
 def _linked(conn, pmids, approved_only=True):
     """논문 → 사용 데이터. 연도판·하위 데이터셋은 상위 데이터셋도 함께 연결돼 있으면 상위 하나로 접음 (예: 국건영 기본 DB(2007)~(2024) → 기본 DB)"""
     out = {}
     cond = f"AND {PUBLIC}" if approved_only else ""
-    for r in conn.execute(f"""SELECT p.source_key pmid, d.dataset_id, d.parent_dataset_id, coalesce(s.title, d.dataset_cd) title, o.org_nm org_name
-                              FROM rsch.dataset_document dp JOIN rsch.document p USING (document_id) JOIN meta.dataset d USING (dataset_id)
-                              LEFT JOIN LATERAL (SELECT title FROM srch.search_doc x WHERE x.dataset_id=d.dataset_id LIMIT 1) s ON TRUE
-                              LEFT JOIN meta.dataset_version v ON v.dataset_version_id=d.current_version_id
-                              LEFT JOIN cmm.organization o ON o.org_id=v.provider_org_id
-                              WHERE p.source_key = ANY(%s) {cond} ORDER BY d.dataset_id""", (list(pmids),)).fetchall():
+    for r in conn.execute(f"""SELECT p.src_idntf_no pmid, d.datst_sn dataset_id, d.up_datst_sn parent_dataset_id, coalesce(s.title, d.datst_cd) title, o.inst_nm org_name
+                              FROM hdp.datst_ltrt dp JOIN hdp.ltrt p USING (ltrt_sn) JOIN hdp.datst d USING (datst_sn)
+                              LEFT JOIN LATERAL (SELECT ttl title FROM hdp.srch_doc x WHERE x.datst_sn=d.datst_sn LIMIT 1) s ON TRUE
+                              LEFT JOIN hdp.datst_ver v ON v.datst_ver_sn=d.now_ver_sn
+                              LEFT JOIN hdp.inst o ON o.inst_sn=v.pvsn_inst_sn
+                              WHERE p.src_idntf_no = ANY(%s) {cond} ORDER BY d.datst_sn""", (list(pmids),)).fetchall():
         out.setdefault(r["pmid"], []).append(r)
     for k, rows in out.items():
         ids = {r["dataset_id"] for r in rows}
@@ -186,17 +186,17 @@ def _kci_detail(conn, art):
 def detail(conn, pmid):
     """pmid = 문서 키 (PubMed PMID 또는 KCI 논문 ID 'ART…'). PubMed 원본이 없거나 KCI면 rsch.document 에서"""
     if not has_pmd(conn) or not str(pmid).isdigit():
-        a = conn.execute("""SELECT source_key pmid, source_cd source, title, title_en, abstract_txt abstract, venue_nm journal, venue_nm journal_iso,
-                                   pub_yr pub_year, pub_dt pub_date, doi, NULL pmcid, pub_types FROM rsch.document
-                            WHERE source_key=%s ORDER BY (source_cd='PUBMED') DESC LIMIT 1""", (pmid,)).fetchone()
+        a = conn.execute("""SELECT src_idntf_no pmid, src_cd source, ttl title, eng_ttl title_en, abst_cn abstract, ispl_nm journal, ispl_nm journal_iso,
+                                   (pblcn_yr)::int pub_year, to_date(pblcn_ymd, 'YYYYMMDD') pub_date, doi_no doi, NULL pmcid, pblsg_type_list pub_types FROM hdp.ltrt
+                            WHERE src_idntf_no=%s ORDER BY (src_cd='PUBMED') DESC LIMIT 1""", (pmid,)).fetchone()
         if not a and str(pmid).startswith("ART") and has_kci(conn):
             return _kci_detail(conn, pmid)
         if not a:
             return None
         a["pub_types"] = a["pub_types"] or []
-        a["authors"] = conn.execute("""SELECT a.author_no seq, a.full_nm name, ARRAY[a.affiliation_txt] affiliations, a.orcid, NULL is_kr
-                                       FROM rsch.document_author a JOIN rsch.document p USING (document_id)
-                                       WHERE p.source_key=%s ORDER BY 1""", (pmid,)).fetchall()
+        a["authors"] = conn.execute("""SELECT a.aut_seq seq, a.whol_nm name, ARRAY[a.ogdp_cn] affiliations, a.orcid_no orcid, NULL is_kr
+                                       FROM hdp.ltrt_aut a JOIN hdp.ltrt p USING (ltrt_sn)
+                                       WHERE p.src_idntf_no=%s ORDER BY 1""", (pmid,)).fetchall()
         a["mesh"], a["keywords"] = [], []
         a["datasets"] = _linked(conn, [pmid]).get(pmid, [])
         return a
@@ -222,68 +222,68 @@ def search_linked(conn, q, limit=20, offset=0, translate=True):
     terms = _kci_terms(q)
     qe, how = (english_terms(conn, q) if (translate and q) else (q, "원문"))
     p = {"lim": limit, "off": offset}
-    txt = ("coalesce(p.title,'') || ' ' || coalesce(p.title_en,'') || ' ' || coalesce(p.abstract_txt,'') || ' ' || coalesce(p.oneline_ko,'')"
-           " || ' ' || coalesce(array_to_string(p.keywords, ' '),'') || ' ' || coalesce(l.ds_titles,'')")
+    txt = ("coalesce(p.ttl,'') || ' ' || coalesce(p.eng_ttl,'') || ' ' || coalesce(p.abst_cn,'') || ' ' || coalesce(p.smry_cn,'')"
+           " || ' ' || coalesce(array_to_string(p.kywd_list, ' '),'') || ' ' || coalesce(l.ds_titles,'')")
     conds, score = [], []
     if terms:
         ko = []
         for i, t in enumerate(terms):
             p[f"t{i}"] = f"%{t}%"
             ko.append(f"({txt}) ILIKE %(t{i})s")
-            score.append(f"(CASE WHEN p.title ILIKE %(t{i})s OR p.title_en ILIKE %(t{i})s THEN 3 WHEN l.ds_titles ILIKE %(t{i})s THEN 2 ELSE 0 END)")
+            score.append(f"(CASE WHEN p.ttl ILIKE %(t{i})s OR p.eng_ttl ILIKE %(t{i})s THEN 3 WHEN l.ds_titles ILIKE %(t{i})s THEN 2 ELSE 0 END)")
         conds.append("(" + " AND ".join(ko) + ")")
     if q and qe and qe.strip() and qe != q:
         p["qe"] = qe
         tq = "websearch_to_tsquery('simple', %(qe)s)"
-        conds.append(f"to_tsvector('simple', coalesce(p.title,'') || ' ' || coalesce(p.title_en,'') || ' ' || coalesce(p.abstract_txt,'')) @@ {tq}")
-        score.append(f"(CASE WHEN to_tsvector('simple', coalesce(p.title,'') || ' ' || coalesce(p.title_en,'')) @@ {tq} THEN 3 ELSE 0 END)")
+        conds.append(f"to_tsvector('simple', coalesce(p.ttl,'') || ' ' || coalesce(p.eng_ttl,'') || ' ' || coalesce(p.abst_cn,'')) @@ {tq}")
+        score.append(f"(CASE WHEN to_tsvector('simple', coalesce(p.ttl,'') || ' ' || coalesce(p.eng_ttl,'')) @@ {tq} THEN 3 ELSE 0 END)")
     where = ("AND (" + " OR ".join(conds) + ")") if conds else ""
-    base = f"""WITH l AS (SELECT dp.document_id, string_agg(DISTINCT s.title, ' ') ds_titles FROM rsch.dataset_document dp
-                          LEFT JOIN LATERAL (SELECT title FROM srch.search_doc x WHERE x.dataset_id = dp.dataset_id LIMIT 1) s ON TRUE
-                          WHERE {PUBLIC} GROUP BY dp.document_id)
-               SELECT {{cols}} FROM l JOIN rsch.document p USING (document_id) WHERE NOT p.is_retracted {where}"""
-    cnt = conn.execute(base.format(cols="count(*) n, count(*) FILTER (WHERE p.source_cd='KCI') k"), p).fetchone()
-    order = (" + ".join(score) + " DESC, " if score else "") + "p.pub_dt DESC NULLS LAST, p.pub_yr DESC NULLS LAST, p.document_id DESC"
-    rows = conn.execute(base.format(cols=f"{PUB_COLS}, p.url") + f" ORDER BY {order} LIMIT %(lim)s OFFSET %(off)s", p).fetchall()
+    base = f"""WITH l AS (SELECT dp.ltrt_sn document_id, string_agg(DISTINCT s.title, ' ') ds_titles FROM hdp.datst_ltrt dp
+                          LEFT JOIN LATERAL (SELECT ttl title FROM hdp.srch_doc x WHERE x.datst_sn = dp.datst_sn LIMIT 1) s ON TRUE
+                          WHERE {PUBLIC} GROUP BY dp.ltrt_sn)
+               SELECT {{cols}} FROM l JOIN hdp.ltrt p USING (ltrt_sn) WHERE NOT (p.rcntt_yn = 'Y') {where}"""
+    cnt = conn.execute(base.format(cols="count(*) n, count(*) FILTER (WHERE p.src_cd='KCI') k"), p).fetchone()
+    order = (" + ".join(score) + " DESC, " if score else "") + "to_date(p.pblcn_ymd, 'YYYYMMDD') DESC NULLS LAST, (p.pblcn_yr)::int DESC NULLS LAST, p.ltrt_sn DESC"
+    rows = conn.execute(base.format(cols=f"{PUB_COLS}, p.url_addr") + f" ORDER BY {order} LIMIT %(lim)s OFFSET %(off)s", p).fetchall()
     return {"items": decorate(conn, rows, abstract_len=0), "total": cnt["n"], "total_pubmed": cnt["n"] - cnt["k"], "total_kci": cnt["k"],
             "query_used": qe, "mode": "이 포털 데이터로 연구했다고 판정된 논문"}
 
 
 # ------------------------------------------------------------------ 데이터셋 ↔ 논문 (rsch: 게시 대상만, 원본은 pmd) — DB 설계 v0.3
-PUB_COLS = """p.source_key pmid, p.source_cd source, p.title, p.title_en, p.venue_nm journal, p.pub_yr pub_year, p.pub_dt pub_date, p.doi, p.oneline_ko ai_summary"""   # 12/4 한 줄 요약(Claude) — 예전 summary_ko 는 삭제
+PUB_COLS = """p.src_idntf_no pmid, p.src_cd source, p.ttl title, p.eng_ttl title_en, p.ispl_nm journal, (p.pblcn_yr)::int pub_year, to_date(p.pblcn_ymd, 'YYYYMMDD') pub_date, p.doi_no doi, p.smry_cn ai_summary"""   # 12/4 한 줄 요약(Claude) — 예전 summary_ko 는 삭제
 
 
 def dataset_papers(conn, dataset_id, limit=None, offset=0):
     """공개: 판정 '확인' (반려 제외). 검수 완료(사람 승인)를 먼저, 그다음 최신순"""
-    rows = conn.execute(f"""SELECT {PUB_COLS}, coalesce(dp.evidence_txt, dp.judge_reason_txt) reason, dp.judged_by_cd judged_by,
-                                   coalesce(dp.approval_cd='승인', false) checked FROM rsch.dataset_document dp
-                            JOIN rsch.document p USING (document_id)
-                            WHERE dp.dataset_id=%s AND {PUBLIC} AND NOT p.is_retracted
-                            ORDER BY (dp.approval_cd='승인') DESC NULLS LAST, p.pub_dt DESC NULLS LAST, p.pub_yr DESC NULLS LAST, p.document_id DESC
+    rows = conn.execute(f"""SELECT {PUB_COLS}, coalesce(dp.bss_cn, dp.jgmt_rsn_cn) reason, dp.jgmt_mnbd_cd judged_by,
+                                   coalesce(dp.aprv_cd='승인', false) checked FROM hdp.datst_ltrt dp
+                            JOIN hdp.ltrt p USING (ltrt_sn)
+                            WHERE dp.datst_sn=%s AND {PUBLIC} AND NOT (p.rcntt_yn = 'Y')
+                            ORDER BY (dp.aprv_cd='승인') DESC NULLS LAST, to_date(p.pblcn_ymd, 'YYYYMMDD') DESC NULLS LAST, (p.pblcn_yr)::int DESC NULLS LAST, p.ltrt_sn DESC
                             LIMIT %s OFFSET %s""", (dataset_id, limit or 100000, offset)).fetchall()
     return decorate(conn, rows, abstract_len=0)
 
 
 def dataset_paper_counts(conn, dataset_id):
-    return conn.execute(f"""SELECT count(*) total, count(*) FILTER (WHERE dp.approval_cd='승인') checked,
-                                   count(*) FILTER (WHERE p.source_cd='KCI') kci
-                            FROM rsch.dataset_document dp JOIN rsch.document p USING (document_id)
-                            WHERE dp.dataset_id=%s AND {PUBLIC} AND NOT p.is_retracted""", (dataset_id,)).fetchone()
+    return conn.execute(f"""SELECT count(*) total, count(*) FILTER (WHERE dp.aprv_cd='승인') checked,
+                                   count(*) FILTER (WHERE p.src_cd='KCI') kci
+                            FROM hdp.datst_ltrt dp JOIN hdp.ltrt p USING (ltrt_sn)
+                            WHERE dp.datst_sn=%s AND {PUBLIC} AND NOT (p.rcntt_yn = 'Y')""", (dataset_id,)).fetchone()
 
 
 # ------------------------------------------------------------------ 연구자 (rsch.researcher — batch.papers.researchers 로 만듦)
 def _has_researchers(conn):
-    return bool(conn.execute("SELECT to_regclass('rsch.researcher') IS NOT NULL ok").fetchone()["ok"])
+    return bool(conn.execute("SELECT to_regclass('hdp.rscr') IS NOT NULL ok").fetchone()["ok"])
 
 
 def dataset_researchers(conn, dataset_id, limit=10):
     """이 데이터로 연구한 연구자: 공개 연결 논문의 저자를 논문 수 많은 순"""
     if not _has_researchers(conn):
         return []
-    return conn.execute(f"""SELECT r.researcher_id, r.display_nm name, (r.main_org_nms)[1] org, count(DISTINCT dp.document_id) n
-                            FROM rsch.dataset_document dp JOIN rsch.document p USING (document_id)
-                            JOIN rsch.document_author a USING (document_id) JOIN rsch.researcher r ON r.researcher_id = a.researcher_id
-                            WHERE dp.dataset_id=%s AND {PUBLIC} AND NOT p.is_retracted
+    return conn.execute(f"""SELECT r.rscr_sn researcher_id, r.indct_nm name, (r.main_inst_nm_list)[1] org, count(DISTINCT dp.ltrt_sn) n
+                            FROM hdp.datst_ltrt dp JOIN hdp.ltrt p USING (ltrt_sn)
+                            JOIN hdp.ltrt_aut a USING (ltrt_sn) JOIN hdp.rscr r ON r.rscr_sn = a.rscr_sn
+                            WHERE dp.datst_sn=%s AND {PUBLIC} AND NOT (p.rcntt_yn = 'Y')
                             GROUP BY 1, 2, 3 ORDER BY n DESC, name LIMIT %s""", (dataset_id, limit)).fetchall()
 
 
@@ -292,21 +292,21 @@ def researcher_search(conn, q, limit=12):
     if not _has_researchers(conn) or not (q or "").strip():
         return {"items": [], "total": 0}
     like = f"%{q.strip()}%"
-    base = f"""FROM rsch.researcher r
-               JOIN rsch.document_author a ON a.researcher_id = r.researcher_id
-               JOIN rsch.dataset_document dp ON dp.document_id = a.document_id AND {PUBLIC}
-               WHERE r.display_nm ILIKE %(l)s OR array_to_string(r.main_org_nms, ' ') ILIKE %(l)s"""
-    total = conn.execute(f"SELECT count(DISTINCT r.researcher_id) n {base}", {"l": like}).fetchone()["n"]
-    rows = conn.execute(f"""SELECT r.researcher_id, r.display_nm name, (r.main_org_nms)[1] org, r.orcid,
-                                   count(DISTINCT a.document_id) n {base}
+    base = f"""FROM hdp.rscr r
+               JOIN hdp.ltrt_aut a ON a.rscr_sn = r.rscr_sn
+               JOIN hdp.datst_ltrt dp ON dp.ltrt_sn = a.ltrt_sn AND {PUBLIC}
+               WHERE r.indct_nm ILIKE %(l)s OR array_to_string(r.main_inst_nm_list, ' ') ILIKE %(l)s"""
+    total = conn.execute(f"SELECT count(DISTINCT r.rscr_sn) n {base}", {"l": like}).fetchone()["n"]
+    rows = conn.execute(f"""SELECT r.rscr_sn researcher_id, r.indct_nm name, (r.main_inst_nm_list)[1] org, r.orcid_no orcid,
+                                   count(DISTINCT a.ltrt_sn) n {base}
                             GROUP BY 1, 2, 3, 4 ORDER BY n DESC, name LIMIT %(n)s""", {"l": like, "n": limit}).fetchall()
     ids = [r["researcher_id"] for r in rows]
     ds = {}
-    for x in conn.execute(f"""SELECT a.researcher_id, d.dataset_id, coalesce(s.title, d.dataset_cd) title, count(DISTINCT dp.document_id) n
-                              FROM rsch.document_author a JOIN rsch.dataset_document dp ON dp.document_id = a.document_id AND {PUBLIC}
-                              JOIN meta.dataset d ON d.dataset_id = dp.dataset_id AND d.parent_dataset_id IS NULL
-                              LEFT JOIN LATERAL (SELECT title FROM srch.search_doc x WHERE x.dataset_id=d.dataset_id LIMIT 1) s ON TRUE
-                              WHERE a.researcher_id = ANY(%s) GROUP BY 1, 2, 3 ORDER BY 1, 4 DESC""", (ids,)).fetchall():
+    for x in conn.execute(f"""SELECT a.rscr_sn researcher_id, d.datst_sn dataset_id, coalesce(s.title, d.datst_cd) title, count(DISTINCT dp.ltrt_sn) n
+                              FROM hdp.ltrt_aut a JOIN hdp.datst_ltrt dp ON dp.ltrt_sn = a.ltrt_sn AND {PUBLIC}
+                              JOIN hdp.datst d ON d.datst_sn = dp.datst_sn AND d.up_datst_sn IS NULL
+                              LEFT JOIN LATERAL (SELECT ttl title FROM hdp.srch_doc x WHERE x.datst_sn=d.datst_sn LIMIT 1) s ON TRUE
+                              WHERE a.rscr_sn = ANY(%s) GROUP BY 1, 2, 3 ORDER BY 1, 4 DESC""", (ids,)).fetchall():
         ds.setdefault(x["researcher_id"], []).append({"dataset_id": x["dataset_id"], "title": x["title"], "n": x["n"]})
     for r in rows:
         r["datasets"] = ds.get(r["researcher_id"], [])[:3]
@@ -316,14 +316,14 @@ def researcher_search(conn, q, limit=12):
 def researcher_detail(conn, researcher_id):
     if not _has_researchers(conn):
         return None
-    r = conn.execute("""SELECT researcher_id, display_nm name, orcid, main_org_nms orgs, paper_cnt, first_cnt, last_cnt
-                        FROM rsch.researcher WHERE researcher_id=%s""", (researcher_id,)).fetchone()
+    r = conn.execute("""SELECT rscr_sn researcher_id, indct_nm name, orcid_no orcid, main_inst_nm_list orgs, thss_cnt paper_cnt, praut_thss_cnt first_cnt, craut_thss_cnt last_cnt
+                        FROM hdp.rscr WHERE rscr_sn=%s""", (researcher_id,)).fetchone()
     if not r:
         return None
-    rows = conn.execute(f"""SELECT DISTINCT ON (p.document_id) {PUB_COLS}, a.author_no
-                            FROM rsch.document_author a JOIN rsch.document p USING (document_id)
-                            JOIN rsch.dataset_document dp ON dp.document_id = p.document_id AND {PUBLIC}
-                            WHERE a.researcher_id=%s AND NOT p.is_retracted ORDER BY p.document_id""", (researcher_id,)).fetchall()
+    rows = conn.execute(f"""SELECT DISTINCT ON (p.ltrt_sn) {PUB_COLS}, a.aut_seq author_no
+                            FROM hdp.ltrt_aut a JOIN hdp.ltrt p USING (ltrt_sn)
+                            JOIN hdp.datst_ltrt dp ON dp.ltrt_sn = p.ltrt_sn AND {PUBLIC}
+                            WHERE a.rscr_sn=%s AND NOT (p.rcntt_yn = 'Y') ORDER BY p.ltrt_sn""", (researcher_id,)).fetchall()
     rows.sort(key=lambda x: (str(x.get("pub_date") or ""), x.get("pub_year") or 0), reverse=True)
     r["papers"] = decorate(conn, rows[:50], abstract_len=0)
     r["linked_cnt"] = len(rows)
@@ -335,21 +335,21 @@ def researcher_detail(conn, researcher_id):
     return r
 
 
-QUERY_YEARS = "coalesce((q.spec_json->>'recent_yrs')::int, q.period_to_yr - q.period_from_yr + 1, %s)"
+QUERY_YEARS = "coalesce((q.rul_inpt_cn->>'recent_yrs')::int, (q.clct_end_yr)::int - (q.clct_bgng_yr)::int + 1, %s)"
 
 
 def rule_of(conn, dataset_id):
     """데이터셋의 대표 검색식 — 지금 쓰는 검색식 벌(is_active)에서 이 데이터셋을 대상으로 하는 것 (여러 개면 첫 번째를 고침)"""
-    return conn.execute(f"""SELECT q.query_id, q.query_txt query, q.criteria_txt criteria, {QUERY_YEARS} years, q.run_at last_run_at, q.hit_cnt,
-                                   q.query_set_cd, q.query_cd,
-                                   (SELECT count(*) FROM rsch.search_query x WHERE %s = ANY(x.dataset_ids) AND x.is_active) query_cnt
-                            FROM rsch.search_query q WHERE %s = ANY(q.dataset_ids) AND q.is_active
-                            ORDER BY q.query_id LIMIT 1""", (YEARS, dataset_id, dataset_id)).fetchone()
+    return conn.execute(f"""SELECT q.srch_cnd_sn query_id, q.srch_cnd_cn query, q.jgmt_crtr_cn criteria, {QUERY_YEARS} years, q.excn_dt last_run_at, q.srch_nocs hit_cnt,
+                                   q.srch_cnd_bndl_cd query_set_cd, q.srch_cnd_cd query_cd,
+                                   (SELECT count(*) FROM hdp.srch_cnd x WHERE %s = ANY(x.datst_sn_list) AND (x.use_yn = 'Y')) query_cnt
+                            FROM hdp.srch_cnd q WHERE %s = ANY(q.datst_sn_list) AND (q.use_yn = 'Y')
+                            ORDER BY q.srch_cnd_sn LIMIT 1""", (YEARS, dataset_id, dataset_id)).fetchone()
 
 
 def _doc_id(conn, pmid):
     """PubMed 원본(pmd)에서 게시 대상 문서(rsch.document)로 올림 (이미 있으면 그대로 — 다른 출처 키도 확인)"""
-    r = conn.execute("""SELECT document_id FROM rsch.document WHERE (source_cd='PUBMED' AND source_key=%s) OR %s = ANY(alt_keys)""",
+    r = conn.execute("""SELECT ltrt_sn document_id FROM hdp.ltrt WHERE (src_cd='PUBMED' AND src_idntf_no=%s) OR %s = ANY(etc_src_idntf_no_list)""",
                      (pmid, f"PUBMED:{pmid}")).fetchone()
     if r:
         return r["document_id"]
@@ -360,18 +360,18 @@ def _doc_id(conn, pmid):
     if not a:
         return None
     if a["doi"]:      # 같은 DOI = 같은 문서 (11/17 #10)
-        r = conn.execute("SELECT document_id FROM rsch.document WHERE lower(doi)=lower(%s)", (a["doi"],)).fetchone()
+        r = conn.execute("SELECT ltrt_sn document_id FROM hdp.ltrt WHERE lower(doi_no)=lower(%s)", (a["doi"],)).fetchone()
         if r:
-            conn.execute("UPDATE rsch.document SET alt_keys = array_append(coalesce(alt_keys,'{}'), %s) WHERE document_id=%s",
+            conn.execute("UPDATE hdp.ltrt SET etc_src_idntf_no_list = array_append(coalesce(etc_src_idntf_no_list,'{}'), %s) WHERE ltrt_sn=%s",
                          (f"PUBMED:{pmid}", r["document_id"]))
             return r["document_id"]
-    did = conn.execute("""INSERT INTO rsch.document (source_cd, source_key, doc_type_cd, title, abstract_txt, venue_nm, pub_yr, pub_dt, doi,
-                          pub_types, is_retracted, url, author_cnt)
-                          VALUES ('PUBMED',%s,'논문',%s,%s,%s,%s,%s,%s,%s,coalesce(%s,false),%s,
-                          (SELECT count(*) FROM pmd.pm_author WHERE pmid=%s AND coalesce(role,'저자')='저자')) RETURNING document_id""",
+    did = conn.execute("""INSERT INTO hdp.ltrt (src_cd, src_idntf_no, doc_type_cd, ttl, abst_cn, ispl_nm, pblcn_yr, pblcn_ymd, doi_no,
+                          pblsg_type_list, rcntt_yn, url_addr, aut_cnt)
+                          VALUES ('PUBMED',%s,'논문',%s,%s,%s,(%s)::text,to_char((%s)::date, 'YYYYMMDD'),%s,%s,CASE (coalesce(%s,false))::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END,%s,
+                          (SELECT count(*) FROM pmd.pm_author WHERE pmid=%s AND coalesce(role,'저자')='저자')) RETURNING ltrt_sn document_id""",
                        (pmid, a["title"] or "(제목 없음)", a["abstract"], a["journal_iso"] or a["journal"], a["pub_year"], a["pub_date"],
                         a["doi"], a["pub_types"], a["retracted"], f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/", pmid)).fetchone()["document_id"]
-    conn.execute("""INSERT INTO rsch.document_author (document_id, author_no, full_nm, orcid, affiliation_txt)
+    conn.execute("""INSERT INTO hdp.ltrt_aut (ltrt_sn, aut_seq, whol_nm, orcid_no, ogdp_cn)
                     SELECT %s, seq, coalesce(fore_name||' '||last_name, collective), orcid, affiliations[1] FROM pmd.pm_author
                     WHERE pmid=%s AND coalesce(role,'저자')='저자' ON CONFLICT DO NOTHING""", (did, pmid))
     return did
@@ -379,8 +379,8 @@ def _doc_id(conn, pmid):
 
 def find_candidates(conn, dataset_id):
     """데이터셋의 검색식(지금 쓰는 벌, 여러 개)으로 PubMed 원본에서 후보를 찾아 '미검수'로 추가 (이미 있는 판정은 건드리지 않음)"""
-    qs = conn.execute(f"""SELECT q.*, {QUERY_YEARS} yrs FROM rsch.search_query q WHERE %s = ANY(q.dataset_ids) AND q.is_active
-                          AND q.source_cd='PUBMED' ORDER BY q.query_id""", (YEARS, dataset_id)).fetchall()
+    qs = conn.execute(f"""SELECT q.srch_cnd_sn query_id, q.srch_cnd_cd query_cd, q.srch_cnd_bndl_cd query_set_cd, q.src_cd source_cd, q.wrt_mnbd_cd author_cd, q.datst_sn_list dataset_ids, q.srch_cnd_cn query_txt, q.rul_inpt_cn spec_json, q.rul_jgmt_cn build_log, q.aprt_rul_cd alloc_rule_cd, q.jgmt_crtr_cn criteria_txt, (q.clct_bgng_yr)::int period_from_yr, (q.clct_end_yr)::int period_to_yr, q.srch_nocs hit_cnt, q.excn_dt run_at, (q.use_yn = 'Y') is_active, {QUERY_YEARS} yrs FROM hdp.srch_cnd q WHERE %s = ANY(q.datst_sn_list) AND (q.use_yn = 'Y')
+                          AND q.src_cd='PUBMED' ORDER BY q.srch_cnd_sn""", (YEARS, dataset_id)).fetchall()
     if not qs or not any((q["query_txt"] or "").strip() for q in qs):
         raise ValueError("이 데이터셋의 후보 검색어가 없습니다")
     if not has_pmd(conn):
@@ -393,9 +393,9 @@ def find_candidates(conn, dataset_id):
         for pmid in pm:
             did = _doc_id(conn, pmid)
             if did:
-                added += conn.execute("""INSERT INTO rsch.dataset_document (dataset_id, document_id, query_id) VALUES (%s,%s,%s)
+                added += conn.execute("""INSERT INTO hdp.datst_ltrt (datst_sn, ltrt_sn, srch_cnd_sn) VALUES (%s,%s,%s)
                                          ON CONFLICT DO NOTHING""", (dataset_id, did, q["query_id"])).rowcount
-        conn.execute("UPDATE rsch.search_query SET run_at=now(), hit_cnt=%s WHERE query_id=%s", (len(pm), q["query_id"]))
+        conn.execute("UPDATE hdp.srch_cnd SET excn_dt=now(), srch_nocs=%s WHERE srch_cnd_sn=%s", (len(pm), q["query_id"]))
     return added
 
 
@@ -408,18 +408,18 @@ JSON만 출력: {"verdict": "확인|제외|보류", "reason": "..."}"""
 def ai_review(conn, dataset_id, limit=10):
     """'미검수' 후보를 AI가 판정 (승인 칸은 건드리지 않음). 반환: 판정 수"""
     rule = rule_of(conn, dataset_id)
-    ds = conn.execute("""SELECT s.title, s.org_nm publisher, s.description_txt description, d.dataset_cd dataset_code FROM srch.search_doc s
-                         JOIN meta.dataset d USING (dataset_id) WHERE dataset_id=%s ORDER BY (s.offering_cd = d.dataset_cd) DESC LIMIT 1""",
+    ds = conn.execute("""SELECT s.ttl title, s.inst_nm publisher, s.expln_cn description, d.datst_cd dataset_code FROM hdp.srch_doc s
+                         JOIN hdp.datst d USING (datst_sn) WHERE datst_sn=%s ORDER BY (s.pvsn_cd = d.datst_cd) DESC LIMIT 1""",
                       (dataset_id,)).fetchone() or {"title": "-", "publisher": "-", "description": ""}
-    rows = conn.execute("""SELECT p.document_id, p.source_key pmid, p.title, p.abstract_txt abstract FROM rsch.dataset_document dp
-                           JOIN rsch.document p USING (document_id)
-                           WHERE dp.dataset_id=%s AND dp.verdict_cd='미검수' ORDER BY p.pub_dt DESC NULLS LAST LIMIT %s""",
+    rows = conn.execute("""SELECT p.ltrt_sn document_id, p.src_idntf_no pmid, p.ttl title, p.abst_cn abstract FROM hdp.datst_ltrt dp
+                           JOIN hdp.ltrt p USING (ltrt_sn)
+                           WHERE dp.datst_sn=%s AND dp.jgmt_cd='미검수' ORDER BY to_date(p.pblcn_ymd, 'YYYYMMDD') DESC NULLS LAST LIMIT %s""",
                         (dataset_id, limit)).fetchall()
     done = 0
     for r in rows:
         if not (r["abstract"] or "").strip():
-            conn.execute("""UPDATE rsch.dataset_document SET verdict_cd='보류', judge_reason_txt='초록 없음 - 원문 확인 필요', judged_by_cd='규칙',
-                            judged_at=now() WHERE dataset_id=%s AND document_id=%s""", (dataset_id, r["document_id"]))
+            conn.execute("""UPDATE hdp.datst_ltrt SET jgmt_cd='보류', jgmt_rsn_cn='초록 없음 - 원문 확인 필요', jgmt_mnbd_cd='규칙',
+                            jgmt_dt=now() WHERE datst_sn=%s AND ltrt_sn=%s""", (dataset_id, r["document_id"]))
             done += 1
             continue
         user = (f"[데이터셋] {ds['title']} / 제공: {ds['publisher']}\n설명: {(ds['description'] or '')[:400]}\n"
@@ -430,31 +430,31 @@ def ai_review(conn, dataset_id, limit=10):
             raise
         v = str(j.get("verdict") or "").strip()
         v = v if v in ("확인", "제외", "보류") else "보류"
-        conn.execute("""UPDATE rsch.dataset_document SET verdict_cd=%s, judge_reason_txt='AI 판정', evidence_txt=%s, judged_by_cd='AI',
-                        judge_model_nm=%s, judged_at=now() WHERE dataset_id=%s AND document_id=%s""",
+        conn.execute("""UPDATE hdp.datst_ltrt SET jgmt_cd=%s, jgmt_rsn_cn='AI 판정', bss_cn=%s, jgmt_mnbd_cd='AI',
+                        jgmt_mdl_nm=%s, jgmt_dt=now() WHERE datst_sn=%s AND ltrt_sn=%s""",
                      (v, (j.get("reason") or "")[:800], meta["model_name"].split("/")[-1][:100], dataset_id, r["document_id"]))
         done += 1
     return done
 
 
 def set_verdict(conn, dataset_id, pmids, verdict=None, approval=None, user="관리자", reason=None):
-    ids = [r["document_id"] for r in conn.execute("SELECT document_id FROM rsch.document WHERE source_key = ANY(%s)",
+    ids = [r["document_id"] for r in conn.execute("SELECT ltrt_sn document_id FROM hdp.ltrt WHERE src_idntf_no = ANY(%s)",
                                                   (pmids,)).fetchall()]
     if verdict:
-        conn.execute("""UPDATE rsch.dataset_document SET verdict_cd=%s, judged_by_cd='사람', judge_model_nm=NULL, judged_at=now(),
-                        judge_reason_txt=coalesce(left(%s, 200), judge_reason_txt), memo_txt=coalesce(memo_txt || ' / ', '') || %s
-                        WHERE dataset_id=%s AND document_id = ANY(%s)""", (verdict, reason, f"{user} 판정", dataset_id, ids))
+        conn.execute("""UPDATE hdp.datst_ltrt SET jgmt_cd=%s, jgmt_mnbd_cd='사람', jgmt_mdl_nm=NULL, jgmt_dt=now(),
+                        jgmt_rsn_cn=coalesce(left(%s, 200), jgmt_rsn_cn), memo_cn=coalesce(memo_cn || ' / ', '') || %s
+                        WHERE datst_sn=%s AND ltrt_sn = ANY(%s)""", (verdict, reason, f"{user} 판정", dataset_id, ids))
     if approval:
         if approval == "승인":
-            bad = conn.execute("SELECT count(*) n FROM rsch.dataset_document WHERE dataset_id=%s AND document_id = ANY(%s) AND verdict_cd<>'확인'",
+            bad = conn.execute("SELECT count(*) n FROM hdp.datst_ltrt WHERE datst_sn=%s AND ltrt_sn = ANY(%s) AND jgmt_cd<>'확인'",
                                (dataset_id, ids)).fetchone()["n"]
             if bad:
                 raise ValueError(f"판정이 '확인'이 아닌 논문 {bad}편은 승인할 수 없습니다")
-        conn.execute("""UPDATE rsch.dataset_document SET approval_cd=%s, approved_by=%s, approved_at=now()
-                        WHERE dataset_id=%s AND document_id = ANY(%s)""", (None if approval == "대기" else approval, user, dataset_id, ids))
+        conn.execute("""UPDATE hdp.datst_ltrt SET aprv_cd=%s, autzr_id=%s, aprv_dt=now()
+                        WHERE datst_sn=%s AND ltrt_sn = ANY(%s)""", (None if approval == "대기" else approval, user, dataset_id, ids))
     # 공개 논문 수가 바뀌므로 그 데이터셋 검색 문서만 다시 셈 (시험 없이 — 논문 수는 검색 결과에 영향 없음)
-    conn.execute(f"""UPDATE srch.search_doc s SET paper_cnt=(SELECT count(*) FROM rsch.dataset_document dp JOIN rsch.document p USING (document_id)
-                    WHERE dp.dataset_id=s.dataset_id AND {PUBLIC} AND NOT p.is_retracted) WHERE s.dataset_id=%s""", (dataset_id,))
+    conn.execute(f"""UPDATE hdp.srch_doc s SET thss_cnt=(SELECT count(*) FROM hdp.datst_ltrt dp JOIN hdp.ltrt p USING (ltrt_sn)
+                    WHERE dp.datst_sn=s.datst_sn AND {PUBLIC} AND NOT (p.rcntt_yn = 'Y')) WHERE s.datst_sn=%s""", (dataset_id,))
 
 
 # ------------------------------------------------------------------ 연구계획서 인용

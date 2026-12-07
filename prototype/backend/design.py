@@ -218,10 +218,10 @@ def applicability(conn, d: dict, cmap: dict) -> dict:
     # 의료기관 Agent 데이터셋(현재 버전). 11/18 #16: 병원별 개념 요약은 저장하지 않으므로 개념 칸은 '모수 확인'으로 확인
     from backend.services import metadata as M
     vids = [r["current_version_id"] for r in conn.execute(
-        "SELECT current_version_id FROM meta.dataset WHERE lv3_source_ref LIKE 'agent:%%' AND current_version_id IS NOT NULL ORDER BY dataset_id")]
+        "SELECT now_ver_sn current_version_id FROM hdp.datst WHERE sou_lnkg_nm LIKE 'agent:%%' AND now_ver_sn IS NOT NULL ORDER BY datst_sn")]
     ds = []
     for x in M.doc_inputs(conn, vids):
-        org = conn.execute("SELECT provider_org_id FROM meta.dataset_version WHERE dataset_version_id=%s",
+        org = conn.execute("SELECT pvsn_inst_sn provider_org_id FROM hdp.datst_ver WHERE datst_ver_sn=%s",
                            (x["dataset_version_id"],)).fetchone()["provider_org_id"]
         m = re.findall(r"\d{4}-\d{2}-\d{2}", x["temporal"] or "")
         ds.append({"dataset_id": x["dataset_id"], "org_id": org, "org_nm": x["org_nm"], "title": x["title"],

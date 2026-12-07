@@ -6,7 +6,7 @@
          속성(attribute) ↔ 판별 구성(profile_attribute) · 값(metadata_value, 칸 하나 = 1행 + 충족 상태 + 근거)
   * srch 검색 문서(search_doc)는 refresh_search 가 만들고(시험 통과 시 반영), 검색 자체는 backend/services/search.py
 
-  값 고르는 규칙: 그 창구(제공)가 쓴 값 → 없으면 데이터셋 공통 대표값 (srch.pick_txt 와 같음)
+  값 고르는 규칙: 그 창구(제공)가 쓴 값 → 없으면 데이터셋 공통 대표값 (hdp.pick_txt 와 같음)
   버전 흐름: 작성 → 검증 → 승인/반려 → 적용(이전 적용본은 종료)
   적용 = 검색 시험을 통과해야 반영 (차단 케이스 실패 시 적용 보류 · 관리자 강제 적용 가능)
 """
@@ -88,14 +88,14 @@ def code_lookup(conn, code_set_id, text):
     if not code_set_id or not text:
         return None
     t = str(text).strip()
-    r = conn.execute("""SELECT code_value_id FROM cmm.code_value WHERE code_set_id=%s
-                        AND (lower(code)=lower(%s) OR code_nm=%s OR display_nm=%s)""", (code_set_id, t, t, t)).fetchone()
+    r = conn.execute("""SELECT cd_sn code_value_id FROM hdp.cd WHERE cd_group_sn=%s
+                        AND (lower(cd)=lower(%s) OR cd_nm=%s OR indct_nm=%s)""", (code_set_id, t, t, t)).fetchone()
     if r:
         return r["code_value_id"]
-    cs = conn.execute("SELECT set_cd FROM cmm.code_set WHERE code_set_id=%s", (code_set_id,)).fetchone()
+    cs = conn.execute("SELECT cd_group_cd set_cd FROM hdp.cd_group WHERE cd_group_sn=%s", (code_set_id,)).fetchone()
     for pat, code in CODE_MATCH.get(cs["set_cd"] if cs else "", []):
         if re.search(pat, t, re.I):
-            r = conn.execute("SELECT code_value_id FROM cmm.code_value WHERE code_set_id=%s AND code=%s", (code_set_id, code)).fetchone()
+            r = conn.execute("SELECT cd_sn code_value_id FROM hdp.cd WHERE cd_group_sn=%s AND cd=%s", (code_set_id, code)).fetchone()
             return r["code_value_id"] if r else None
     return None
 
@@ -157,7 +157,7 @@ def sensitive_scan(items):
 
 
 def audit(conn, entity, entity_id, action, before=None, after=None, user="관리자", field=None, reason=None):
-    conn.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
+    conn.execute("""INSERT INTO hdp.chg_hstry (trgt_tbl_nm, trgt_sn, artcl_nm, chg_se_cd, chg_bfr_cn, chg_aftr_cn, chg_rsn_cn, chnrg_id)
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
                  (entity, entity_id, field, action, Jsonb(before) if before is not None else None,
                   Jsonb(after) if after is not None else None, reason, user or "관리자"))
@@ -168,8 +168,8 @@ def find_org(conn, name):
     name = (name or "").strip()
     if not name:
         return None
-    r = conn.execute("""SELECT org_id FROM cmm.organization WHERE org_nm=%s
-                        UNION ALL SELECT org_id FROM cmm.org_name WHERE org_nm=%s LIMIT 1""", (name, name)).fetchone()
+    r = conn.execute("""SELECT inst_sn org_id FROM hdp.inst WHERE inst_nm=%s
+                        UNION ALL SELECT inst_sn org_id FROM hdp.inst_nm_list WHERE inst_nm=%s LIMIT 1""", (name, name)).fetchone()
     return r["org_id"] if r else None
 
 
@@ -187,17 +187,17 @@ WEIGHT_OF = {"DS_TITLE": 5, "DS_PUBLISHER": 5, "DS_PUBLISHER_MANAGER": 5, "DS_KE
 
 
 def profile_id(conn):
-    return conn.execute("""SELECT profile_id FROM meta.profile WHERE status_cd='적용'
-                           ORDER BY released_dt DESC NULLS LAST, profile_id DESC LIMIT 1""").fetchone()["profile_id"]
+    return conn.execute("""SELECT std_ver_sn profile_id FROM hdp.std_ver WHERE stts_cd='적용'
+                           ORDER BY to_date(pblcn_ymd, 'YYYYMMDD') DESC NULLS LAST, std_ver_sn DESC LIMIT 1""").fetchone()["profile_id"]
 
 
 def attrs(conn, active_only=True):
     """현재 적용 판의 속성 목록. 화면 호환용 별칭(attr_code·class_name·requirement·value_type·display_order·store_target)을 함께 돌려줌"""
-    rows = conn.execute(f"""SELECT a.*, pa.requirement_cd, pa.display_no, pa.is_active, cs.set_nm code_set_name
-                            FROM meta.attribute a JOIN meta.profile_attribute pa USING (attribute_id)
-                            LEFT JOIN cmm.code_set cs ON cs.code_set_id = a.code_set_id
-                            WHERE pa.profile_id = %s {"AND pa.is_active" if active_only else ""}
-                            ORDER BY pa.display_no, a.attribute_id""", (profile_id(conn),)).fetchall()
+    rows = conn.execute(f"""SELECT a.atrb_sn attribute_id, a.atrb_cd attr_cd, a.src_se_cd namespace_cd, a.cls_cd class_cd, a.rdf_atrb_nm rdf_property, a.eng_nm en_nm, a.korn_nm label_ko, a.dfn_cn definition_txt, a.mtdt_level_cd meta_level_cd, a.vl_type_cd value_type_cd, (a.rept_prm_yn = 'Y') is_repeatable, a.cd_group_sn code_set_id, a.strg_pstn_cd store_target_cd, a.strg_col_nm store_column_txt, a.com_rmrk_cn common_note_txt, pa.rqt_level_cd requirement_cd, pa.indct_seq display_no, (pa.use_yn = 'Y') is_active, cs.cd_group_nm code_set_name
+                            FROM hdp.atrb a JOIN hdp.std_ver_atrb pa USING (atrb_sn)
+                            LEFT JOIN hdp.cd_group cs ON cs.cd_group_sn = a.cd_group_sn
+                            WHERE pa.std_ver_sn = %s {"AND pa.use_yn = 'Y'" if active_only else ""}
+                            ORDER BY pa.indct_seq, a.atrb_sn""", (profile_id(conn),)).fetchall()
     for a in rows:
         a.update(attr_code=a["attr_cd"], class_name=a["class_cd"], requirement=a["requirement_cd"], value_type=a["value_type_cd"],
                  definition=a["definition_txt"], display_order=a["display_no"], store_target=STORE_COMPAT.get(a["store_target_cd"]),
@@ -207,23 +207,23 @@ def attrs(conn, active_only=True):
 
 # ------------------------------------------------------------------ 값 읽기
 VALUE_SQL = """
-SELECT m.*, a.attr_cd attr_code, a.class_cd class_name, a.label_ko, a.rdf_property, a.value_type_cd value_type,
-       pa.display_no display_order, pa.requirement_cd requirement, cv.code,
-       COALESCE(cv.code_nm, og.org_nm, m.value_txt, trim(trailing '.' from trim(trailing '0' from m.value_num::text)),
-                m.value_dt::text || COALESCE(' ~ ' || m.value_end_dt::text, ''), m.value_uri) AS value,
-       o.offering_cd, m.evidence_doc_id doc_id, sd.file_nm file_name, m.evidence_loc_txt evidence_loc,
-       CASE WHEN m.evidence_doc_id IS NULL THEN 0 ELSE 1 END evidence_cnt,
-       m.note_txt own_note_txt, COALESCE(m.note_txt, a.common_note_txt) note_txt
-FROM meta.metadata_value m
-JOIN meta.attribute a USING (attribute_id)
-JOIN meta.dataset_version v USING (dataset_version_id)
-LEFT JOIN meta.profile_attribute pa ON pa.attribute_id = m.attribute_id AND pa.profile_id = v.profile_id
-LEFT JOIN cmm.code_value cv ON cv.code_value_id = m.code_value_id
-LEFT JOIN cmm.organization og ON og.org_id = m.org_id
-LEFT JOIN meta.offering o ON o.offering_id = m.offering_id
-LEFT JOIN meta.source_doc sd ON sd.source_doc_id = m.evidence_doc_id
-WHERE m.dataset_version_id = %s
-ORDER BY pa.display_no, m.attribute_id, (m.offering_id IS NULL), m.value_no"""
+SELECT m.vl_sn value_id, m.datst_ver_sn dataset_version_id, m.atrb_sn attribute_id, m.pvsn_sn offering_id, m.vl_seq value_no, m.lang_cd, m.vl_cn value_txt, m.vl_cnt value_num, to_date(m.vl_ymd, 'YYYYMMDD') value_dt, to_date(m.vl_end_ymd, 'YYYYMMDD') value_end_dt, m.vl_url_addr value_uri, m.cd_sn code_value_id, m.inst_sn org_id, m.orgtxt_cn raw_value, m.vl_src_cd origin_cd, m.stsf_stts_cd fill_status_cd, (m.rprs_yn = 'Y') is_preferred, m.rvw_stts_cd review_cd, m.rmrk_cn note_txt, m.bss_doc_sn evidence_doc_id, m.bss_pstn_cn evidence_loc_txt, m.bss_orgtxt_cn evidence_quote_txt, m.reg_dt created_at, m.rgtr_id created_by, a.atrb_cd attr_code, a.cls_cd class_name, a.korn_nm label_ko, a.rdf_atrb_nm rdf_property, a.vl_type_cd value_type,
+       pa.indct_seq display_order, pa.rqt_level_cd requirement, cv.cd code,
+       COALESCE(cv.cd_nm, og.inst_nm, m.vl_cn, trim(trailing '.' from trim(trailing '0' from m.vl_cnt::text)),
+                to_date(m.vl_ymd, 'YYYYMMDD')::text || COALESCE(' ~ ' || to_date(m.vl_end_ymd, 'YYYYMMDD')::text, ''), m.vl_url_addr) AS value,
+       o.pvsn_cd offering_cd, m.bss_doc_sn doc_id, sd.file_nm file_name, m.bss_pstn_cn evidence_loc,
+       CASE WHEN m.bss_doc_sn IS NULL THEN 0 ELSE 1 END evidence_cnt,
+       m.rmrk_cn own_note_txt, COALESCE(m.rmrk_cn, a.com_rmrk_cn) note_txt
+FROM hdp.mtdt_vl m
+JOIN hdp.atrb a USING (atrb_sn)
+JOIN hdp.datst_ver v USING (datst_ver_sn)
+LEFT JOIN hdp.std_ver_atrb pa ON pa.atrb_sn = m.atrb_sn AND pa.std_ver_sn = v.std_ver_sn
+LEFT JOIN hdp.cd cv ON cv.cd_sn = m.cd_sn
+LEFT JOIN hdp.inst og ON og.inst_sn = m.inst_sn
+LEFT JOIN hdp.pvsn o ON o.pvsn_sn = m.pvsn_sn
+LEFT JOIN hdp.sou_doc sd ON sd.sou_doc_sn = m.bss_doc_sn
+WHERE m.datst_ver_sn = %s
+ORDER BY pa.indct_seq, m.atrb_sn, (m.pvsn_sn IS NULL), m.vl_seq"""
 
 
 def _row_compat(x):
@@ -257,8 +257,8 @@ def version_values(conn, version_id, offering_id=None, scoped=True):
 
 def main_offering(conn, dataset_id):
     """데이터셋의 대표 제공 (데이터셋 코드와 같은 제공 → 없으면 첫 제공)"""
-    r = conn.execute("""SELECT o.offering_id FROM meta.offering o JOIN meta.dataset d USING (dataset_id) WHERE o.dataset_id=%s
-                        ORDER BY (o.offering_cd = d.dataset_cd) DESC, (o.status_cd='게시') DESC, o.offering_id LIMIT 1""",
+    r = conn.execute("""SELECT o.pvsn_sn offering_id FROM hdp.pvsn o JOIN hdp.datst d USING (datst_sn) WHERE o.datst_sn=%s
+                        ORDER BY (o.pvsn_cd = d.datst_cd) DESC, (o.stts_cd='게시') DESC, o.pvsn_sn LIMIT 1""",
                      (dataset_id,)).fetchone()
     return r["offering_id"] if r else None
 
@@ -266,36 +266,36 @@ def main_offering(conn, dataset_id):
 # ------------------------------------------------------------------ 버전 만들기·저장
 def copy_version(conn, dataset_id, user="관리자", note=None):
     """현재 적용본(없으면 최신본)을 복사해 '작성' 상태 새 버전을 만든다 (값 · 근거 · 테이블·항목 모두 복사)"""
-    d = conn.execute("SELECT * FROM meta.dataset WHERE dataset_id=%s", (dataset_id,)).fetchone()
+    d = conn.execute("SELECT datst_sn dataset_id, datst_cd dataset_cd, up_datst_sn parent_dataset_id, datst_knd_cd dataset_kind_cd, datst_se_cd category_cd, datst_type_cd dataset_type_cd, oper_stts_cd lifecycle_cd, now_ver_sn current_version_id, sou_lnkg_nm lv3_source_ref, reg_dt created_at, rgtr_id created_by FROM hdp.datst WHERE datst_sn=%s", (dataset_id,)).fetchone()
     src = d["current_version_id"] or conn.execute(
-        "SELECT max(dataset_version_id) v FROM meta.dataset_version WHERE dataset_id=%s", (dataset_id,)).fetchone()["v"]
-    open_ = conn.execute("SELECT dataset_version_id FROM meta.dataset_version WHERE dataset_id=%s AND status_cd IN ('작성','검증','반려')",
+        "SELECT max(datst_ver_sn) v FROM hdp.datst_ver WHERE datst_sn=%s", (dataset_id,)).fetchone()["v"]
+    open_ = conn.execute("SELECT datst_ver_sn dataset_version_id FROM hdp.datst_ver WHERE datst_sn=%s AND stts_cd IN ('작성','검증','반려')",
                          (dataset_id,)).fetchone()
     if open_:
         return open_["dataset_version_id"]
-    seq = conn.execute("SELECT coalesce(max(version_no),0)+1 s FROM meta.dataset_version WHERE dataset_id=%s", (dataset_id,)).fetchone()["s"]
-    sv = conn.execute("SELECT * FROM meta.dataset_version WHERE dataset_version_id=%s", (src,)).fetchone() if src else None
-    vid = conn.execute("""INSERT INTO meta.dataset_version (dataset_id, version_no, profile_id, provider_org_id, status_cd, change_txt,
-                          created_by, updated_by) VALUES (%s,%s,%s,%s,'작성',%s,%s,%s) RETURNING dataset_version_id""",
+    seq = conn.execute("SELECT coalesce(max(ver_seq),0)+1 s FROM hdp.datst_ver WHERE datst_sn=%s", (dataset_id,)).fetchone()["s"]
+    sv = conn.execute("SELECT datst_ver_sn dataset_version_id, datst_sn dataset_id, ver_seq version_no, std_ver_sn profile_id, load_sn batch_id, pvsn_inst_sn provider_org_id, stts_cd status_cd, rjct_rsn_cn reject_reason_txt, prvc_insp_cn sensitive_check, aplcn_bgng_dt valid_from_at, aplcn_end_dt valid_to_at, chg_cn change_txt, reg_dt created_at, rgtr_id created_by, mdfcn_dt updated_at, mdfr_id updated_by FROM hdp.datst_ver WHERE datst_ver_sn=%s", (src,)).fetchone() if src else None
+    vid = conn.execute("""INSERT INTO hdp.datst_ver (datst_sn, ver_seq, std_ver_sn, pvsn_inst_sn, stts_cd, chg_cn,
+                          rgtr_id, mdfr_id) VALUES (%s,%s,%s,%s,'작성',%s,%s,%s) RETURNING datst_ver_sn dataset_version_id""",
                        (dataset_id, seq, profile_id(conn), sv["provider_org_id"] if sv else None, note, user, user)).fetchone()["dataset_version_id"]
     if src:
-        cols = [c["column_name"] for c in conn.execute("""SELECT column_name FROM information_schema.columns WHERE table_schema='meta'
-                    AND table_name='metadata_value' AND column_name NOT IN ('value_id','dataset_version_id','created_at','created_by')
+        cols = [c["column_name"] for c in conn.execute("""SELECT column_name FROM information_schema.columns WHERE table_schema='hdp'
+                    AND table_name='mtdt_vl' AND column_name NOT IN ('vl_sn','datst_ver_sn','reg_dt','rgtr_id')
                     ORDER BY ordinal_position""").fetchall()]
-        for r in conn.execute("SELECT * FROM meta.metadata_value WHERE dataset_version_id=%s ORDER BY value_id", (src,)).fetchall():
-            conn.execute(f"""INSERT INTO meta.metadata_value (dataset_version_id, {', '.join(cols)}, created_by)
+        for r in conn.execute("SELECT * FROM hdp.mtdt_vl WHERE datst_ver_sn=%s ORDER BY vl_sn", (src,)).fetchall():   # 표준 이름 그대로 복사
+            conn.execute(f"""INSERT INTO hdp.mtdt_vl (datst_ver_sn, {', '.join(cols)}, rgtr_id)
                              VALUES (%s, {', '.join('%s' for _ in cols)}, %s)""", [vid, *[r[c] for c in cols], user])   # 근거 3칸도 함께 복사
-        tcols = [c["column_name"] for c in conn.execute("""SELECT column_name FROM information_schema.columns WHERE table_schema='meta'
-                    AND table_name='data_table' AND column_name NOT IN ('table_id','dataset_version_id') ORDER BY ordinal_position""").fetchall()]
-        for t in conn.execute("SELECT * FROM meta.data_table WHERE dataset_version_id=%s", (src,)).fetchall():
-            nt = conn.execute(f"""INSERT INTO meta.data_table (dataset_version_id, {', '.join(tcols)}) VALUES (%s, {', '.join('%s' for _ in tcols)})
-                                  RETURNING table_id""", [vid, *[t[c] for c in tcols]]).fetchone()["table_id"]
-            conn.execute("""INSERT INTO meta.data_element (table_id, element_no, column_nm, column_ko_nm, description_txt, data_type_txt,
-                            sample_value, is_provided, code_set_id, code_link_cd, std_code_value_id, unit_txt, null_ratio, distinct_cnt,
-                            min_value, max_value, top_values, profiled_at)
-                            SELECT %s, element_no, column_nm, column_ko_nm, description_txt, data_type_txt, sample_value, is_provided,
-                                   code_set_id, code_link_cd, std_code_value_id, unit_txt, null_ratio, distinct_cnt, min_value, max_value,
-                                   top_values, profiled_at FROM meta.data_element WHERE table_id=%s""", (nt, t["table_id"]))
+        tcols = [c["column_name"] for c in conn.execute("""SELECT column_name FROM information_schema.columns WHERE table_schema='hdp'
+                    AND table_name='datst_tbl' AND column_name NOT IN ('datst_tbl_sn','datst_ver_sn') ORDER BY ordinal_position""").fetchall()]
+        for t in conn.execute("SELECT * FROM hdp.datst_tbl WHERE datst_ver_sn=%s", (src,)).fetchall():   # 표준 이름 그대로 복사
+            nt = conn.execute(f"""INSERT INTO hdp.datst_tbl (datst_ver_sn, {', '.join(tcols)}) VALUES (%s, {', '.join('%s' for _ in tcols)})
+                                  RETURNING datst_tbl_sn table_id""", [vid, *[t[c] for c in tcols]]).fetchone()["table_id"]
+            conn.execute("""INSERT INTO hdp.datst_artcl (datst_tbl_sn, artcl_seq, col_nm, col_korn_nm, expln_cn, data_frm_nm,
+                            exm_cn, pvsn_yn, cd_group_sn, cd_lnkg_mthd_cd, std_cd_sn, unit_nm, omsn_rt, unq_vl_cnt,
+                            min_cn, max_cn, freq_vl_cn, dgns_dt)
+                            SELECT %s, artcl_seq, col_nm, col_korn_nm, expln_cn, data_frm_nm, exm_cn, pvsn_yn,
+                                   cd_group_sn, cd_lnkg_mthd_cd, std_cd_sn, unit_nm, omsn_rt, unq_vl_cnt, min_cn, max_cn,
+                                   freq_vl_cn, dgns_dt FROM hdp.datst_artcl WHERE datst_tbl_sn=%s""", (nt, t["datst_tbl_sn"]))
     audit(conn, "dataset_version", vid, "등록", after={"dataset_id": dataset_id, "version_no": seq, "from": src}, user=user)
     return vid
 
@@ -314,7 +314,7 @@ def save_values(conn, version_id, rows, user="관리자"):
     """rows: [{attribute_id, value_seq, value, raw_value, value_origin, missing_reason, evidence_loc, note, doc_id}]
     값이 바뀐 속성만 바꾼다 — 대표 창구 값·공통 값을 지우고 '공통 대표값'으로 새로 넣음 (다른 창구가 쓴 값은 그대로).
     값이 그대로인 속성은 행·근거를 건드리지 않음. 반환: {problems, sensitive}"""
-    v = conn.execute("SELECT * FROM meta.dataset_version WHERE dataset_version_id=%s", (version_id,)).fetchone()
+    v = conn.execute("SELECT datst_ver_sn dataset_version_id, datst_sn dataset_id, ver_seq version_no, std_ver_sn profile_id, load_sn batch_id, pvsn_inst_sn provider_org_id, stts_cd status_cd, rjct_rsn_cn reject_reason_txt, prvc_insp_cn sensitive_check, aplcn_bgng_dt valid_from_at, aplcn_end_dt valid_to_at, chg_cn change_txt, reg_dt created_at, rgtr_id created_by, mdfcn_dt updated_at, mdfr_id updated_by FROM hdp.datst_ver WHERE datst_ver_sn=%s", (version_id,)).fetchone()
     if v["status_cd"] not in ("작성", "반려"):
         raise ValueError("작성·반려 상태의 버전만 고칠 수 있습니다")
     amap = {a["attribute_id"]: a for a in attrs(conn, active_only=False)}
@@ -333,8 +333,8 @@ def save_values(conn, version_id, rows, user="관리자"):
         if [d for d in new_disp if d] == [d for d in _display(old) if d] and \
                 all(not x.get("missing_reason") or not new_disp[0] for x in xs):
             continue                          # 값이 그대로 → 행·근거 유지
-        conn.execute("""DELETE FROM meta.metadata_value WHERE dataset_version_id=%s AND attribute_id=%s
-                        AND (offering_id IS NULL OR offering_id IS NOT DISTINCT FROM %s)""", (version_id, aid, main))
+        conn.execute("""DELETE FROM hdp.mtdt_vl WHERE datst_ver_sn=%s AND atrb_sn=%s
+                        AND (pvsn_sn IS NULL OR pvsn_sn IS NOT DISTINCT FROM %s)""", (version_id, aid, main))
         for i, r in enumerate(sorted(xs, key=lambda y: int(y.get("value_seq") or 1)), 1):
             col, prob = typed(conn, a, r.get("value"), r.get("raw_value"))
             if prob:
@@ -345,10 +345,10 @@ def save_values(conn, version_id, rows, user="관리자"):
             fill = "확보" if has_val else ("원본 필요" if not r.get("missing_reason") else
                                           next((f for f in ("유추 가능", "룰 정의", "원본 필요", "시스템 부여", "해당 없음")
                                                 if str(r["missing_reason"]).startswith(f)), "원본 필요"))
-            vid = conn.execute("""INSERT INTO meta.metadata_value (dataset_version_id, attribute_id, offering_id, value_no, value_txt, value_num,
-                                  value_dt, value_end_dt, value_uri, code_value_id, org_id, raw_value, origin_cd, fill_status_cd, is_preferred,
-                                  review_cd, note_txt, evidence_doc_id, evidence_loc_txt, evidence_quote_txt, created_by)
-                                  VALUES (%s,%s,NULL,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,TRUE,'수정',%s,%s,%s,%s,%s) RETURNING value_id""",
+            vid = conn.execute("""INSERT INTO hdp.mtdt_vl (datst_ver_sn, atrb_sn, pvsn_sn, vl_seq, vl_cn, vl_cnt,
+                                  vl_ymd, vl_end_ymd, vl_url_addr, cd_sn, inst_sn, orgtxt_cn, vl_src_cd, stsf_stts_cd, rprs_yn,
+                                  rvw_stts_cd, rmrk_cn, bss_doc_sn, bss_pstn_cn, bss_orgtxt_cn, rgtr_id)
+                                  VALUES (%s,%s,NULL,%s,%s,%s,to_char((%s)::date, 'YYYYMMDD'),to_char((%s)::date, 'YYYYMMDD'),%s,%s,%s,%s,%s,%s,CASE (TRUE)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END,'수정',%s,%s,%s,%s,%s) RETURNING vl_sn value_id""",
                                (version_id, aid, i, col["value_txt"], col["value_num"], col["value_dt"], col["value_end_dt"], col["value_uri"],
                                 col["code_value_id"], col["org_id"], r.get("raw_value") or None,
                                 (r.get("value_origin") or "가공") if has_val else None, fill,
@@ -359,7 +359,7 @@ def save_values(conn, version_id, rows, user="관리자"):
               user=user, field=a["attr_cd"])
     vals = version_values(conn, version_id, main)
     sens = sensitive_scan([(x["label_ko"], x["value"]) for x in vals] + [(x["label_ko"] + "(원문)", x["raw_value"]) for x in vals])
-    conn.execute("""UPDATE meta.dataset_version SET sensitive_check=%s, updated_at=now(), updated_by=%s WHERE dataset_version_id=%s""",
+    conn.execute("""UPDATE hdp.datst_ver SET prvc_insp_cn=%s, mdfcn_dt=now(), mdfr_id=%s WHERE datst_ver_sn=%s""",
                  (Jsonb({"checked_at": str(date.today()), "items": sens}), user, version_id))
     return {"problems": problems, "sensitive": sens}
 
@@ -378,7 +378,7 @@ FLOW = {  # 동작 → (가능한 현재 상태, 다음 상태)
 
 def set_status(conn, version_id, action, user="관리자", reason=None, force=False):
     """버전 흐름 처리. 'apply'는 검색 문서를 시험과 함께 갱신 — 차단 케이스가 실패하면 SearchHold (force=True면 강제 적용)"""
-    v = conn.execute("SELECT * FROM meta.dataset_version WHERE dataset_version_id=%s", (version_id,)).fetchone()
+    v = conn.execute("SELECT datst_ver_sn dataset_version_id, datst_sn dataset_id, ver_seq version_no, std_ver_sn profile_id, load_sn batch_id, pvsn_inst_sn provider_org_id, stts_cd status_cd, rjct_rsn_cn reject_reason_txt, prvc_insp_cn sensitive_check, aplcn_bgng_dt valid_from_at, aplcn_end_dt valid_to_at, chg_cn change_txt, reg_dt created_at, rgtr_id created_by, mdfcn_dt updated_at, mdfr_id updated_by FROM hdp.datst_ver WHERE datst_ver_sn=%s", (version_id,)).fetchone()
     if action not in FLOW:
         raise ValueError("알 수 없는 동작")
     allowed, nxt = FLOW[action]
@@ -391,12 +391,12 @@ def set_status(conn, version_id, action, user="관리자", reason=None, force=Fa
         if missing:
             raise ValueError("필수 항목이 비어 있습니다: " + ", ".join(missing))
     if action == "apply":
-        conn.execute("UPDATE meta.dataset_version SET status_cd='종료', valid_to_at=now() WHERE dataset_id=%s AND status_cd='적용'",
+        conn.execute("UPDATE hdp.datst_ver SET stts_cd='종료', aplcn_end_dt=now() WHERE datst_sn=%s AND stts_cd='적용'",
                      (v["dataset_id"],))
-        conn.execute("UPDATE meta.dataset_version SET valid_from_at=now() WHERE dataset_version_id=%s", (version_id,))
-        conn.execute("UPDATE meta.dataset SET current_version_id=%s WHERE dataset_id=%s", (version_id, v["dataset_id"]))
-    conn.execute("""UPDATE meta.dataset_version SET status_cd=%s, reject_reason_txt=%s, updated_at=now(), updated_by=%s
-                    WHERE dataset_version_id=%s""", (nxt, reason if action == "reject" else None, user, version_id))
+        conn.execute("UPDATE hdp.datst_ver SET aplcn_bgng_dt=now() WHERE datst_ver_sn=%s", (version_id,))
+        conn.execute("UPDATE hdp.datst SET now_ver_sn=%s WHERE datst_sn=%s", (version_id, v["dataset_id"]))
+    conn.execute("""UPDATE hdp.datst_ver SET stts_cd=%s, rjct_rsn_cn=%s, mdfcn_dt=now(), mdfr_id=%s
+                    WHERE datst_ver_sn=%s""", (nxt, reason if action == "reject" else None, user, version_id))
     audit(conn, "dataset_version", version_id, "상태변경", before={"status": v["status_cd"]}, after={"status": nxt, "force": force},
           user=user, reason=reason)
     if action == "apply":
@@ -406,12 +406,12 @@ def set_status(conn, version_id, action, user="관리자", reason=None, force=Fa
 
 # ------------------------------------------------------------------ 검색 문서 (안전 갱신)
 def refresh_search(conn, dataset_ids=None, trigger="수동", user="관리자", force=False, raise_hold=False):
-    """검색 문서를 만들고 시험을 돌려 통과하면 반영 (srch.refresh_search_safe).
+    """검색 문서를 만들고 시험을 돌려 통과하면 반영 (hdp.refresh_search_safe).
     반환: refresh_run 행 + tests. raise_hold=True 이고 보류면 SearchHold 를 던짐 (호출한 트랜잭션은 되돌려야 함)"""
     if isinstance(dataset_ids, int):
         dataset_ids = [dataset_ids]
-    conn.execute("CALL srch.refresh_search_safe(%s::bigint[], %s, %s, %s)", (dataset_ids, trigger, user, force))
-    run = conn.execute("SELECT * FROM srch.refresh_run ORDER BY refresh_id DESC LIMIT 1").fetchone()
+    conn.execute("CALL hdp.refresh_search_safe(%s::bigint[], %s, %s, %s)", (dataset_ids, trigger, user, force))
+    run = conn.execute("SELECT updt_sn refresh_id, scp_cn scope_txt, datst_sn_list dataset_ids, updt_rsn_cn trigger_txt, bgng_dt started_at, end_dt finished_at, stts_cd status_cd, srch_doc_cnt doc_cnt, pass_case_cnt pass_cnt, fail_case_cnt fail_cnt, fail_case_cd_list fail_cases, fail_cn fail_txt, (frc_rflt_yn = 'Y') is_forced, rqstr_id requested_by, err_cn error_txt, prcs_cn resolved_txt, prcr_id resolved_by, prcs_dt resolved_at FROM hdp.srch_updt_hstry ORDER BY updt_sn DESC LIMIT 1").fetchone()
     # 케이스별 결과는 표로 남기지 않고(11/17 #3) 실패 내용만 refresh_run.fail_txt 에 — 화면용으로는 지금 채점을 다시 돌려 보여 줌
     run["tests"] = tests_now(conn) if run["status_cd"] != "반영" else []
     if run["status_cd"] == "실패":
@@ -422,16 +422,16 @@ def refresh_search(conn, dataset_ids=None, trigger="수동", user="관리자", f
 
 
 def tests_now(conn):
-    return conn.execute("""SELECT e.case_cd, c.query_txt, c.expected_cnt, e.actual_cnt, e.is_pass, e.is_blocking
-                           FROM srch.eval_tests() e JOIN srch.test_case c USING (case_cd) ORDER BY 1""").fetchall()
+    return conn.execute("""SELECT e.case_cd, c.srwrd_cn query_txt, c.expt_nocs expected_cnt, e.actual_cnt, e.is_pass, e.is_blocking
+                           FROM hdp.eval_tests() e JOIN hdp.srch_test_case c ON c.test_case_cd = e.case_cd ORDER BY 1""").fetchall()
 
 
 def log_hold(conn, hold, trigger_note=None):
     """적용이 되돌려진 뒤(트랜잭션 밖) 보류 기록을 다시 남김 — 관리자 '처리할 일'에 뜸"""
     r = hold.run
-    rid = conn.execute("""INSERT INTO srch.refresh_run (scope_txt, dataset_ids, trigger_txt, status_cd, pass_cnt, fail_cnt, fail_cases,
-                          fail_txt, requested_by, error_txt, finished_at) VALUES (%s,%s,%s,'보류',%s,%s,%s,%s,%s,%s, clock_timestamp())
-                          RETURNING refresh_id""",
+    rid = conn.execute("""INSERT INTO hdp.srch_updt_hstry (scp_cn, datst_sn_list, updt_rsn_cn, stts_cd, pass_case_cnt, fail_case_cnt, fail_case_cd_list,
+                          fail_cn, rqstr_id, err_cn, end_dt) VALUES (%s,%s,%s,'보류',%s,%s,%s,%s,%s,%s, clock_timestamp())
+                          RETURNING updt_sn refresh_id""",
                        (r["scope_txt"], r["dataset_ids"], r["trigger_txt"] + (f" · {trigger_note}" if trigger_note else ""),
                         r["pass_cnt"], r["fail_cnt"], r["fail_cases"], r.get("fail_txt"), r["requested_by"],
                         "적용 보류 — 버전은 '승인' 상태로 남음")).fetchone()["refresh_id"]
@@ -442,25 +442,25 @@ def log_hold(conn, hold, trigger_note=None):
 CLASS_ORDER = ["데이터셋", "배포", "데이터서비스", "카탈로그 레코드", "데이터상품", "카탈로그", "포털확장"]
 CLASS_KO = {"데이터상품": "데이터상품(ndi)", "포털확장": "포털 확장 (의정원 정의서)"}
 OFFERING_SQL = """
-  SELECT o.offering_id, o.offering_cd, c.channel_cd, o.provider_type_cd, o.access_type_cd, o.access_url, o.apply_channel_nm, o.apply_txt,
-         o.difficulty_cd, o.irb_txt, o.cost_txt, o.restriction_txt, o.guide_cd, o.status_cd, c.title catalog_title,
-         s.title, s.org_nm, g.title guide_title
-  FROM meta.offering o JOIN meta.catalog c USING (catalog_id) LEFT JOIN srch.search_doc s USING (offering_id)
-  LEFT JOIN meta.guide g ON g.guide_cd = o.guide_cd
-  WHERE o.dataset_id=%s ORDER BY o.offering_id"""
+  SELECT o.pvsn_sn offering_id, o.pvsn_cd offering_cd, c.cnter_cd channel_cd, o.pvsn_type_cd provider_type_cd, o.aply_mth_cd access_type_cd, o.acs_url_addr access_url, o.aply_cnter_nm apply_channel_nm, o.aply_prcdr_cn apply_txt,
+         o.dfclt_cd difficulty_cd, o.dlbr_cn irb_txt, o.cst_cn cost_txt, o.lmt_cn restriction_txt, o.dtbk_cd guide_cd, o.stts_cd status_cd, c.ttl catalog_title,
+         s.ttl title, s.inst_nm org_nm, g.ttl guide_title
+  FROM hdp.pvsn o JOIN hdp.ctlg c USING (ctlg_sn) LEFT JOIN hdp.srch_doc s USING (pvsn_sn)
+  LEFT JOIN hdp.dtbk g ON g.dtbk_cd = o.dtbk_cd
+  WHERE o.datst_sn=%s ORDER BY o.pvsn_sn"""
 
 
 def version_detail(conn, version_id, public=True, offering_id=None):
-    v = conn.execute("""SELECT v.*, v.version_no version_seq, v.status_cd status, v.valid_from_at valid_from, v.valid_to_at valid_to,
-                               v.change_txt change_note, v.reject_reason_txt reject_reason, coalesce(v.updated_at, v.created_at) updated_at,
-                               o.org_nm provider, d.dataset_cd dataset_code, d.category_cd category, d.dataset_type_cd dataset_type,
-                               d.dataset_kind_cd dataset_kind, d.parent_dataset_id, d.current_version_id, d.lv3_source_ref src_ref,
-                               p.profile_nm profile_name, p.version_txt profile_ver, b.batch_nm batch_name
-                        FROM meta.dataset_version v JOIN meta.dataset d USING (dataset_id)
-                        LEFT JOIN cmm.organization o ON o.org_id=v.provider_org_id
-                        LEFT JOIN meta.profile p ON p.profile_id=v.profile_id
-                        LEFT JOIN meta.load_batch b ON b.batch_id=v.batch_id
-                        WHERE v.dataset_version_id=%s""", (version_id,)).fetchone()
+    v = conn.execute("""SELECT v.datst_ver_sn dataset_version_id, v.datst_sn dataset_id, v.ver_seq version_no, v.std_ver_sn profile_id, v.load_sn batch_id, v.pvsn_inst_sn provider_org_id, v.stts_cd status_cd, v.rjct_rsn_cn reject_reason_txt, v.prvc_insp_cn sensitive_check, v.aplcn_bgng_dt valid_from_at, v.aplcn_end_dt valid_to_at, v.chg_cn change_txt, v.reg_dt created_at, v.rgtr_id created_by, v.mdfcn_dt updated_at, v.mdfr_id updated_by, v.ver_seq version_seq, v.stts_cd status, v.aplcn_bgng_dt valid_from, v.aplcn_end_dt valid_to,
+                               v.chg_cn change_note, v.rjct_rsn_cn reject_reason, coalesce(v.mdfcn_dt, v.reg_dt) updated_at,
+                               o.inst_nm provider, d.datst_cd dataset_code, d.datst_se_cd category, d.datst_type_cd dataset_type,
+                               d.datst_knd_cd dataset_kind, d.up_datst_sn parent_dataset_id, d.now_ver_sn current_version_id, d.sou_lnkg_nm src_ref,
+                               p.std_nm profile_name, p.ver_nm profile_ver, b.load_nm batch_name
+                        FROM hdp.datst_ver v JOIN hdp.datst d USING (datst_sn)
+                        LEFT JOIN hdp.inst o ON o.inst_sn=v.pvsn_inst_sn
+                        LEFT JOIN hdp.std_ver p ON p.std_ver_sn=v.std_ver_sn
+                        LEFT JOIN hdp.load_bndl b ON b.load_sn=v.load_sn
+                        WHERE v.datst_ver_sn=%s""", (version_id,)).fetchone()
     if not v:
         return None
     offs = conn.execute(OFFERING_SQL, (v["dataset_id"],)).fetchall()
@@ -472,8 +472,8 @@ def version_detail(conn, version_id, public=True, offering_id=None):
     v["offering_id"] = sel["offering_id"] if sel else None
     v["access_type"] = sel["access_type"] if sel else "링크연결"
     v["access_url"] = sel["access_url"] if sel else None
-    cat = conn.execute("""SELECT c.catalog_id, c.title, po.org_nm FROM meta.catalog c LEFT JOIN cmm.organization po ON po.org_id=c.publisher_org_id
-                          WHERE c.catalog_id = %s""", (conn.execute("SELECT catalog_id FROM meta.offering WHERE offering_id=%s",
+    cat = conn.execute("""SELECT c.ctlg_sn catalog_id, c.ttl title, po.inst_nm org_nm FROM hdp.ctlg c LEFT JOIN hdp.inst po ON po.inst_sn=c.pblcn_inst_sn
+                          WHERE c.ctlg_sn = %s""", (conn.execute("SELECT ctlg_sn catalog_id FROM hdp.pvsn WHERE pvsn_sn=%s",
                                                                       (v["offering_id"],)).fetchone()["catalog_id"] if sel else None,)).fetchone()
     v["catalog_id"], v["catalog_title"], v["catalog_publisher"] = (cat["catalog_id"], cat["title"], cat["org_nm"]) if cat else (None, None, None)
     vals = version_values(conn, version_id, v["offering_id"])
@@ -493,38 +493,38 @@ def version_detail(conn, version_id, public=True, offering_id=None):
     v["groups"] = [{"class": c, "label": CLASS_KO.get(c, c), "items": by[c]} for c in CLASS_ORDER if c in by]
     v["record"] = {"issued": v["created_at"], "modified": v["updated_at"], "status": v["status"],
                    "conformsTo": f'{v["profile_name"]} {v["profile_ver"]}'}
-    v["fill"] = conn.execute("""SELECT fill_status_cd k, count(DISTINCT attribute_id) n FROM meta.metadata_value WHERE dataset_version_id=%s
-                                AND (offering_id IS NULL OR offering_id IS NOT DISTINCT FROM %s) GROUP BY 1 ORDER BY 2 DESC""",
+    v["fill"] = conn.execute("""SELECT stsf_stts_cd k, count(DISTINCT atrb_sn) n FROM hdp.mtdt_vl WHERE datst_ver_sn=%s
+                                AND (pvsn_sn IS NULL OR pvsn_sn IS NOT DISTINCT FROM %s) GROUP BY 1 ORDER BY 2 DESC""",
                              (version_id, v["offering_id"])).fetchall()
-    v["parent"] = conn.execute("""SELECT d.dataset_id, d.dataset_cd, d.dataset_kind_cd, coalesce(s.title, d.dataset_cd) title FROM meta.dataset d
-                                  LEFT JOIN LATERAL (SELECT title FROM srch.search_doc x WHERE x.dataset_id=d.dataset_id LIMIT 1) s ON TRUE
-                                  WHERE d.dataset_id=%s""", (v["parent_dataset_id"],)).fetchone() if v["parent_dataset_id"] else None
-    v["children"] = conn.execute("""SELECT d.dataset_id, d.dataset_cd, d.dataset_kind_cd,
-                                    coalesce(s.title, (SELECT m.value_txt FROM meta.metadata_value m JOIN meta.attribute a USING (attribute_id)
-                                      WHERE m.dataset_version_id=d.current_version_id AND a.attr_cd='DS_TITLE' AND m.value_txt IS NOT NULL LIMIT 1),
-                                      d.dataset_cd) title
-                                    FROM meta.dataset d LEFT JOIN LATERAL (SELECT title FROM srch.search_doc x WHERE x.dataset_id=d.dataset_id LIMIT 1) s ON TRUE
-                                    WHERE d.parent_dataset_id=%s ORDER BY d.dataset_cd""", (v["dataset_id"],)).fetchall()
-    tables = conn.execute("""SELECT t.*, t.table_no table_seq, t.table_nm table_name, t.table_ko_nm table_name_ko FROM meta.data_table t
-                             WHERE t.dataset_version_id=%s AND (t.offering_id IS NULL OR t.offering_id IS NOT DISTINCT FROM %s)
-                             ORDER BY (t.detail_level_cd='항목정의서') DESC, t.table_no, t.table_id""", (version_id, v["offering_id"])).fetchall()
+    v["parent"] = conn.execute("""SELECT d.datst_sn dataset_id, d.datst_cd dataset_cd, d.datst_knd_cd dataset_kind_cd, coalesce(s.title, d.datst_cd) title FROM hdp.datst d
+                                  LEFT JOIN LATERAL (SELECT ttl title FROM hdp.srch_doc x WHERE x.datst_sn=d.datst_sn LIMIT 1) s ON TRUE
+                                  WHERE d.datst_sn=%s""", (v["parent_dataset_id"],)).fetchone() if v["parent_dataset_id"] else None
+    v["children"] = conn.execute("""SELECT d.datst_sn dataset_id, d.datst_cd dataset_cd, d.datst_knd_cd dataset_kind_cd,
+                                    coalesce(s.title, (SELECT m.vl_cn value_txt FROM hdp.mtdt_vl m JOIN hdp.atrb a USING (atrb_sn)
+                                      WHERE m.datst_ver_sn=d.now_ver_sn AND a.atrb_cd='DS_TITLE' AND m.vl_cn IS NOT NULL LIMIT 1),
+                                      d.datst_cd) title
+                                    FROM hdp.datst d LEFT JOIN LATERAL (SELECT ttl title FROM hdp.srch_doc x WHERE x.datst_sn=d.datst_sn LIMIT 1) s ON TRUE
+                                    WHERE d.up_datst_sn=%s ORDER BY d.datst_cd""", (v["dataset_id"],)).fetchall()
+    tables = conn.execute("""SELECT t.datst_tbl_sn table_id, t.datst_ver_sn dataset_version_id, t.pvsn_sn offering_id, t.tbl_seq table_no, t.tbl_eng_nm table_nm, t.tbl_korn_nm table_ko_nm, t.dtl_level_cd detail_level_cd, (t.cmbn_pvsn_yn = 'Y') is_combined, (t.sngl_pvsn_yn = 'Y') is_solo, (t.bgng_yr)::int start_yr, (t.end_yr)::int end_yr, to_date(t.min_ymd, 'YYYYMMDD') min_dt, to_date(t.max_ymd, 'YYYYMMDD') max_dt, t.ptn_cnt patient_cnt, t.row_cnt, t.col_cnt column_cnt, t.crtr_ymd_col_nm base_date_col, t.expln_cn description_txt, t.sou_doc_sn source_doc_id, t.tbl_seq table_seq, t.tbl_eng_nm table_name, t.tbl_korn_nm table_name_ko FROM hdp.datst_tbl t
+                             WHERE t.datst_ver_sn=%s AND (t.pvsn_sn IS NULL OR t.pvsn_sn IS NOT DISTINCT FROM %s)
+                             ORDER BY (t.dtl_level_cd='항목정의서') DESC, t.tbl_seq, t.datst_tbl_sn""", (version_id, v["offering_id"])).fetchall()
     for t in tables:
-        t["elements"] = conn.execute("""SELECT e.*, e.element_no element_seq, e.column_nm column_name, e.column_ko_nm column_name_ko,
-                                        e.description_txt description, e.data_type_txt data_type, e.code_link_cd code_link_method,
-                                        CASE WHEN e.is_provided = FALSE THEN '제공불가' ELSE '제공' END provide_yn,
-                                        cs.set_nm code_set_name, cs.src_code_id, cs.system_nm code_system_name
-                                        FROM meta.data_element e LEFT JOIN cmm.code_set cs USING (code_set_id)
-                                        WHERE table_id=%s ORDER BY element_no, element_id""", (t["table_id"],)).fetchall()
+        t["elements"] = conn.execute("""SELECT e.artcl_sn element_id, e.datst_tbl_sn table_id, e.artcl_seq element_no, e.col_nm column_nm, e.col_korn_nm column_ko_nm, e.expln_cn description_txt, e.data_frm_nm data_type_txt, e.exm_cn sample_value, (e.pvsn_yn = 'Y') is_provided, e.cd_group_sn code_set_id, e.cd_lnkg_mthd_cd code_link_cd, e.std_cd_sn std_code_value_id, e.unit_nm unit_txt, e.omsn_rt null_ratio, e.unq_vl_cnt distinct_cnt, e.min_cn min_value, e.max_cn max_value, e.freq_vl_cn top_values, e.dgns_dt profiled_at, e.artcl_seq element_seq, e.col_nm column_name, e.col_korn_nm column_name_ko,
+                                        e.expln_cn description, e.data_frm_nm data_type, e.cd_lnkg_mthd_cd code_link_method,
+                                        CASE WHEN (e.pvsn_yn = 'Y') = FALSE THEN '제공불가' ELSE '제공' END provide_yn,
+                                        cs.cd_group_nm code_set_name, cs.orgtxt_cd_id src_code_id, cs.src_nm code_system_name
+                                        FROM hdp.datst_artcl e LEFT JOIN hdp.cd_group cs USING (cd_group_sn)
+                                        WHERE datst_tbl_sn=%s ORDER BY artcl_seq, artcl_sn""", (t["table_id"],)).fetchall()
     v["tables"] = tables
     v["sensitive"] = (v.get("sensitive_check") or {}).get("items") or []
     return v
 
 
 def code_values(conn, code_set_id):
-    cs = conn.execute("""SELECT cs.*, cs.set_nm code_set_name, cs.system_nm system_name, cs.system_type_cd system_type
-                         FROM cmm.code_set cs WHERE code_set_id=%s""", (code_set_id,)).fetchone()
-    cs["values"] = conn.execute("""SELECT code, coalesce(display_nm, code_nm) code_name FROM cmm.code_value WHERE code_set_id=%s AND is_active
-                                   ORDER BY sort_no, code""", (code_set_id,)).fetchall()
+    cs = conn.execute("""SELECT cs.cd_group_sn code_set_id, cs.cd_group_cd set_cd, cs.cd_group_nm set_nm, cs.src_type_cd system_type_cd, cs.src_nm system_nm, cs.ver_nm version_txt, cs.mng_inst_sn owner_org_id, cs.src_cn source_txt, cs.orgtxt_cd_id src_code_id, cs.cd_group_nm code_set_name, cs.src_nm system_name, cs.src_type_cd system_type
+                         FROM hdp.cd_group cs WHERE cd_group_sn=%s""", (code_set_id,)).fetchone()
+    cs["values"] = conn.execute("""SELECT cd code, coalesce(indct_nm, cd_nm) code_name FROM hdp.cd WHERE cd_group_sn=%s AND (use_yn = 'Y')
+                                   ORDER BY sort_seq, cd""", (code_set_id,)).fetchall()
     return cs
 
 

@@ -1,4 +1,4 @@
-"""검색 — 1차 오픈 검색 규칙(DB 함수 srch.search_full) 호출 · 결과 카드 · 필터 건수 · 의미검색(대화형 AI 전용)
+"""검색 — 1차 오픈 검색 규칙(DB 함수 hdp.search_full) 호출 · 결과 카드 · 필터 건수 · 의미검색(대화형 AI 전용)
 
 규칙 원본: db/sql/v03_search_full.sql (모든 단어 포함 → 0건이면 하나라도 → 끝말 떼고 하나라도, 기관 줄임말은 처음부터)
 의미검색(임베딩)은 대화형 AI(/api/v2/ask)에서만 씀 — 일반 검색은 키워드 규칙만 (11/24)
@@ -26,8 +26,8 @@ def embed_search_index(conn, only_missing=True, wait_on_limit=True):
     무료 등급 분당 한도(429)에 걸리면 기다렸다 이어서 (받은 것은 바로 저장)"""
     import time
     from backend.services.ai_gateway import AIUnavailable, embed
-    rows = conn.execute(f"""SELECT offering_id, title, org_nm, themes, keywords, period_txt, description_txt
-                            FROM srch.search_doc {"WHERE embedding IS NULL" if only_missing else ""} ORDER BY offering_id""").fetchall()
+    rows = conn.execute(f"""SELECT pvsn_sn offering_id, ttl title, inst_nm org_nm, tpc_list themes, kywd_list keywords, clct_prd_cn period_txt, expln_cn description_txt
+                            FROM hdp.srch_doc {"WHERE embd_vctr IS NULL" if only_missing else ""} ORDER BY pvsn_sn""").fetchall()
     i, tries = 0, 0
     while i < len(rows):
         b = rows[i:i + 20]
@@ -40,7 +40,7 @@ def embed_search_index(conn, only_missing=True, wait_on_limit=True):
                 continue
             raise
         for r, v in zip(b, vecs):
-            conn.execute("UPDATE srch.search_doc SET embedding=%s, embed_model_nm=%s WHERE offering_id=%s", (v, model_id, r["offering_id"]))
+            conn.execute("UPDATE hdp.srch_doc SET embd_vctr=%s, embd_mdl_nm=%s WHERE pvsn_sn=%s", (v, model_id, r["offering_id"]))
         i += len(b)
     return len(rows)
 
@@ -50,35 +50,35 @@ _QVEC = {}    # 검색어 벡터 재사용 (같은 검색어를 다시 찾으면
 
 def _embed_params(conn):
     """의미검색 기준값 — AI 모델 관리 > 검색 임베딩의 호출 설정(params_json)에서 (모델마다 유사도 눈금이 달라서)"""
-    p = (conn.execute("SELECT params_json p FROM ai.model WHERE model_cd = 'embedding'").fetchone() or {}).get("p") or {}
+    p = (conn.execute("SELECT clot_stng_cn p FROM hdp.task_mdl WHERE task_mdl_cd = 'embedding'").fetchone() or {}).get("p") or {}
     return (float(p.get("min_sim", 0.35)), float(p.get("sim_floor", 0.2)), float(p.get("sim_weight", 6)),
             int(p.get("max_extra", 10)))
 
 
 # ------------------------------------------------------------------ 검색 (카드 = 제공 단위)
 CARD_SQL = """
-  SELECT s.offering_id, s.offering_cd, s.dataset_id, d.dataset_cd, s.offering_cd dataset_code, s.category_cd category,
-         d.dataset_type_cd dataset_type, d.dataset_kind_cd dataset_kind, o.access_type_cd, o.access_url, d.lifecycle_cd lifecycle,
-         s.title, s.org_nm publisher, s.org_nm org_name, array_to_string(s.keywords, ', ') keywords, s.description_txt description,
-         s.period_start_yr temporal_start, s.period_end_yr temporal_end, s.period_txt, s.person_cnt persons, s.record_cnt records,
-         s.themes, s.channel_cd channel, s.provider_type_cd provider_type, s.same_data_cnt, s.patient_txt,
-         v.version_no version_seq, v.dataset_version_id, v.valid_from_at valid_from, coalesce(v.updated_at, v.created_at) updated_at,
-         s.view_cnt, s.apply_cnt, coalesce(s.table_cnt, (SELECT count(*) FROM meta.data_table t WHERE t.dataset_version_id=v.dataset_version_id)) table_cnt,
-         s.paper_cnt, c.title catalog_title, s.updated_norm, s.updated_raw, d.created_at issued_at,
-         (SELECT count(DISTINCT dp.document_id) FROM rsch.dataset_document dp JOIN rsch.document p USING (document_id)
-           WHERE dp.dataset_id = s.dataset_id AND dp.verdict_cd = '확인' AND coalesce(dp.approval_cd, '') <> '반려' AND NOT p.is_retracted
-             AND (dp.approval_cd = '승인' OR dp.judged_by_cd = '의정원')) paper_reviewed_cnt   -- 검수된 논문 수 (12/3: 홈 숫자와 같은 기준)
-  FROM srch.search_doc s JOIN meta.offering o USING (offering_id) JOIN meta.dataset d ON d.dataset_id = s.dataset_id
-  JOIN meta.dataset_version v ON v.dataset_version_id = s.dataset_version_id
-  LEFT JOIN meta.catalog c ON c.catalog_id = o.catalog_id
-  WHERE d.lifecycle_cd = '운영'"""
+  SELECT s.pvsn_sn offering_id, s.pvsn_cd offering_cd, s.datst_sn dataset_id, d.datst_cd dataset_cd, s.pvsn_cd dataset_code, s.datst_se_cd category,
+         d.datst_type_cd dataset_type, d.datst_knd_cd dataset_kind, o.aply_mth_cd access_type_cd, o.acs_url_addr access_url, d.oper_stts_cd lifecycle,
+         s.ttl title, s.inst_nm publisher, s.inst_nm org_name, array_to_string(s.kywd_list, ', ') keywords, s.expln_cn description,
+         (s.clct_bgng_yr)::int temporal_start, (s.clct_end_yr)::int temporal_end, s.clct_prd_cn period_txt, s.trpr_cnt persons, s.nocs records,
+         s.tpc_list themes, s.cnter_cd channel, s.pvsn_type_cd provider_type, s.dpcn_pvsn_cnt same_data_cnt, s.ptn_cnt_cn patient_txt,
+         v.ver_seq version_seq, v.datst_ver_sn dataset_version_id, v.aplcn_bgng_dt valid_from, coalesce(v.mdfcn_dt, v.reg_dt) updated_at,
+         s.inq_cnt view_cnt, s.aply_cnt apply_cnt, coalesce(s.tbl_cnt, (SELECT count(*) FROM hdp.datst_tbl t WHERE t.datst_ver_sn=v.datst_ver_sn)) table_cnt,
+         s.thss_cnt paper_cnt, c.ttl catalog_title, s.updt_tmng_nm updated_norm, s.updt_orgtxt_cn updated_raw, d.reg_dt issued_at,
+         (SELECT count(DISTINCT dp.ltrt_sn) FROM hdp.datst_ltrt dp JOIN hdp.ltrt p USING (ltrt_sn)
+           WHERE dp.datst_sn = s.datst_sn AND dp.jgmt_cd = '확인' AND coalesce(dp.aprv_cd, '') <> '반려' AND NOT (p.rcntt_yn = 'Y')
+             AND (dp.aprv_cd = '승인' OR dp.jgmt_mnbd_cd = '의정원')) paper_reviewed_cnt   -- 검수된 논문 수 (12/3: 홈 숫자와 같은 기준)
+  FROM hdp.srch_doc s JOIN hdp.pvsn o USING (pvsn_sn) JOIN hdp.datst d ON d.datst_sn = s.datst_sn
+  JOIN hdp.datst_ver v ON v.datst_ver_sn = s.datst_ver_sn
+  LEFT JOIN hdp.ctlg c ON c.ctlg_sn = o.ctlg_sn
+  WHERE d.oper_stts_cd = '운영'"""
 
 
 def terms_of(q):
     return [t for t in re.split(r"\s+", (q or "").lower().strip()) if t]
 
 
-# 0건일 때 넓혀 찾기는 DB 함수 srch.search_full (설명서 4쪽 ⑥ 순서: 하나라도 → 끝말 떼고 하나라도, 11/24). 아래 strip_suffix 는 DB 함수 srch.strip_suffix 와 같은 규칙(참고용)
+# 0건일 때 넓혀 찾기는 DB 함수 hdp.search_full (설명서 4쪽 ⑥ 순서: 하나라도 → 끝말 떼고 하나라도, 11/24). 아래 strip_suffix 는 DB 함수 hdp.strip_suffix 와 같은 규칙(참고용)
 # 의정원 기준의 마지막 단계 '기관 줄임말'은 평소 검색에서 이미 표준명·별칭(cmm.org_name)으로 찾으므로 넓히기 단계로 두지 않음
 # (의정원 기준 대비 차이 기록 D-03)
 SUFFIX = re.compile(r"(에서|으로|에게|이며|이고|은|는|이|가|을|를|의|에|로|와|과|도|만)$")
@@ -98,18 +98,18 @@ def strip_suffix(q):
 
 def search(conn, q="", category=None, topic=None, org=None, year_from=None, year_to=None, access=None, sort="relevance",
            limit=200, use_ai=False, channel=None, sem_q=None):
-    """반환: {items, facets, mode, relax, total}. 키워드 검색·0건 넓혀 찾기는 DB 함수 srch.search_full (검색 시험과 같은 함수)
+    """반환: {items, facets, mode, relax, total}. 키워드 검색·0건 넓혀 찾기는 DB 함수 hdp.search_full (검색 시험과 같은 함수)
     의미검색(임베딩)은 대화형 AI 검색에서만 씀 — use_ai=True 는 /ask 만 넘김, sem_q = 임베딩할 원래 질문 (11/24 결정)
     같은 조건이면 언제나 같은 결과(재현성): 결과에 들어갈지는 키워드 규칙 + 고정된 임베딩 모델로만 정하고,
     그날 살아 있는 AI 연결에 따라 달라질 수 있는 리랭킹은 쓰지 않음 (11/18, 의정원 기준 대비 차이 기록 D-04)"""
-    rows = conn.execute(CARD_SQL + " ORDER BY s.offering_id").fetchall()
+    rows = conn.execute(CARD_SQL + " ORDER BY s.pvsn_sn").fetchall()
     for r in rows:
         r["access_type"] = ACCESS_KO.get(r.pop("access_type_cd"), "링크연결")
     by_cd = {r["offering_cd"]: r for r in rows}
     all_rows = rows      # 필터 목록은 전체 카탈로그 기준으로 고정 (검색·선택에 따라 항목이 사라지지 않게, 11/16 — 차이 기록 D-05)
     mode, relax = "전체 목록", None
     if terms_of(q):
-        hits = conn.execute("SELECT offering_cd, score, matched, relax_cd, used_q FROM srch.search_full(%s)", (q,)).fetchall()
+        hits = conn.execute("SELECT offering_cd, score, matched, relax_cd, used_q FROM hdp.search_full(%s)", (q,)).fetchall()
         step, used = (hits[0]["relax_cd"], hits[0]["used_q"]) if hits else (None, None)
         mode = {"끝말제거": f"키워드 (조사·접미어를 떼고 '{used}'의 일부 단어로 넓힘)", "일부일치": "키워드 (일부 단어 포함으로 넓힘)"}.get(step, "키워드 (모든 단어 포함)")
         if step == "끝말제거":
@@ -124,7 +124,7 @@ def search(conn, q="", category=None, topic=None, org=None, year_from=None, year
             if r:
                 r["score"], r["matched"] = float(h["score"] or 0), h["matched"]
                 found.append(r)
-        doc_model = conn.execute("SELECT embed_model_nm m FROM srch.search_doc WHERE embedding IS NOT NULL LIMIT 1").fetchone()
+        doc_model = conn.execute("SELECT embd_mdl_nm m FROM hdp.srch_doc WHERE embd_vctr IS NOT NULL LIMIT 1").fetchone()
         if use_ai and doc_model:
             try:
                 from backend.services.ai_gateway import cosine, embed, embed_endpoint
@@ -141,7 +141,7 @@ def search(conn, q="", category=None, topic=None, org=None, year_from=None, year
                 if model_id != doc_model["m"]:     # 주 모델이 아닌 예비 모델로 넘어갔으면 의미검색을 하지 않음 (결과가 날마다 달라지지 않게)
                     raise RuntimeError(f"임베딩 모델이 검색 문서와 다름 ({model_id})")
                 emb = {r["offering_id"]: r["embedding"] for r in conn.execute(
-                    "SELECT offering_id, embedding FROM srch.search_doc WHERE embed_model_nm=%s", (model_id,))}
+                    "SELECT pvsn_sn offering_id, embd_vctr embedding FROM hdp.srch_doc WHERE embd_mdl_nm=%s", (model_id,))}
                 extra = []
                 for r in rows:
                     sim = cosine(qv[0], emb[r["offering_id"]]) if r["offering_id"] in emb else 0

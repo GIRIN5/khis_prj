@@ -192,8 +192,8 @@ def main(only=()):
     OUT.mkdir(parents=True, exist_ok=True)
     with psycopg.connect(dsn) as c:
         q = lambda s, a=None: c.execute(s, a).fetchall()  # noqa: E731
-        base = q("SELECT query_cd, query_txt, spec_json, hit_cnt FROM rsch.search_query WHERE query_set_cd = %s "
-                 "AND source_cd = 'PUBMED' AND is_active ORDER BY query_cd", (SP.BASE_SET,))
+        base = q("SELECT srch_cnd_cd query_cd, srch_cnd_cn query_txt, rul_inpt_cn spec_json, srch_nocs hit_cnt FROM hdp.srch_cnd WHERE srch_cnd_bndl_cd = %s "
+                 "AND src_cd = 'PUBMED' AND (use_yn = 'Y') ORDER BY srch_cnd_cd", (SP.BASE_SET,))
         codes = [b[0] for b in base] + [k for k in SP.KO if k not in {b[0] for b in base}]
         print(f"■ 검색식 {len(base)}개 (PubMed {SP.BASE_SET} 기준) — 해석 확인")
         Q = []
@@ -268,9 +268,9 @@ def write_xlsx(c, Q, R, n_all):
         x.alignment = Alignment(horizontal=align, vertical="top", wrap_text=wrap)
         if fill: x.fill = fill
 
-    titles = dict(q("""SELECT o, string_agg(DISTINCT s.title, ' | ') FROM srch.search_doc s, LATERAL (SELECT s.offering_cd o) z GROUP BY o"""))
+    titles = dict(q("""SELECT o, string_agg(DISTINCT s.ttl, ' | ') FROM hdp.srch_doc s, LATERAL (SELECT s.pvsn_cd o) z GROUP BY o"""))
     in_rsch = dict(q("""SELECT h.query_cd, count(DISTINCT h.article_id) FROM kci.kci_query_hit h JOIN kci.kci_article a USING (article_id)
-                         JOIN rsch.document d ON lower(d.doi) = lower(a.doi) WHERE h.set_cd = %s GROUP BY 1""", (SP.SET_CD,)))
+                         JOIN hdp.ltrt d ON lower(d.doi_no) = lower(a.doi) WHERE h.set_cd = %s GROUP BY 1""", (SP.SET_CD,)))
     wb = Workbook()
     ws = wb.active; ws.title = "1. 검색식"
     H = ["No", "검색식 코드", "데이터", "제공 수", "KCI 검색식 (초안)", "결과", "PubMed식으로", "한글 추가식으로", "PubMed 결과(참고)", "이미 연구정보에 있음(DOI)", "검토 의견"]

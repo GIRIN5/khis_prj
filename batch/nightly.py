@@ -24,8 +24,8 @@ def nightly_refresh(force=False):
         if not c.execute("SELECT pg_try_advisory_lock(%s) ok", (LOCK_KEY,)).fetchone()["ok"]:
             log.info("다른 서버에서 이미 실행 중 — 건너뜀"); return 0
         try:
-            done = c.execute("""SELECT status_cd FROM srch.refresh_run WHERE trigger_txt='야간 배치'
-                                AND started_at::date = current_date ORDER BY refresh_id DESC LIMIT 1""").fetchone()
+            done = c.execute("""SELECT stts_cd status_cd FROM hdp.srch_updt_hstry WHERE updt_rsn_cn='야간 배치'
+                                AND bgng_dt::date = current_date ORDER BY updt_sn DESC LIMIT 1""").fetchone()
             if done and not force:
                 log.info("오늘 이미 실행함 (%s) — 건너뜀", done["status_cd"]); return 0
             r = M.refresh_search(c, None, "야간 배치", "야간 배치")

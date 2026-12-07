@@ -84,23 +84,23 @@ def cosine(a, b):
 
 
 # DB 설계 v0.3 (ai 스키마) — 컬럼 이름은 바뀌었지만 코드·화면은 예전 이름(model_id·endpoint_id·status …)으로 읽도록 별칭
-EP_SQL = """SELECT endpoint_cd endpoint_id, provider_cd provider, model_nm model_name, kind_cd kind, base_url, key_env_nm key_env,
-                   status_cd status, dims, note_txt note, last_check_at, last_check_ok, last_check_ms, last_check_txt last_check_msg, created_at
-            FROM ai.endpoint"""
-MODEL_SQL = """SELECT model_cd model_id, model_nm, purpose_txt purpose, area_txt area, model_type_cd model_type, version_txt version,
-                      status_cd status, chain, params_json params, description_txt description, updated_at FROM ai.model"""
-CALL_SQL = """SELECT c.call_id, c.model_cd model_id, c.endpoint_cd endpoint_id, e.provider_cd provider, e.model_nm model_name,
-                     c.input_chars, c.output_chars, c.tokens_in, c.tokens_out, c.item_cnt, c.latency_ms, c.is_ok ok, c.error_txt error_msg,
-                     c.fallback_rank, c.ref_type_nm ref_type, c.ref_id, c.called_at created_at
-              FROM ai.call_log c LEFT JOIN ai.endpoint e ON e.endpoint_cd = c.endpoint_cd"""
+EP_SQL = """SELECT mdl_lnkg_cd endpoint_id, splr_cd provider, mdl_nm model_name, mdl_knd_cd kind, url_addr base_url, cert_vrbl_nm key_env,
+                   stts_cd status, vctr_dim_cnt dims, rmrk_cn note, last_chck_dt last_check_at, (last_chck_scs_yn = 'Y') last_check_ok, last_chck_rspns_ms last_check_ms, last_chck_rslt_cn last_check_msg, reg_dt created_at
+            FROM hdp.mdl_lnkg"""
+MODEL_SQL = """SELECT task_mdl_cd model_id, mdl_nm model_nm, prps_cn purpose, aplcn_scp_cn area, mdl_type_cd model_type, ver_nm version,
+                      stts_cd status, lnkg_seq_list chain, clot_stng_cn params, expln_cn description, mdfcn_dt updated_at FROM hdp.task_mdl"""
+CALL_SQL = """SELECT c.clot_sn call_id, c.task_mdl_cd model_id, c.mdl_lnkg_cd endpoint_id, e.splr_cd provider, e.mdl_nm model_name,
+                     c.inpt_ltr_cnt input_chars, c.otpt_ltr_cnt output_chars, c.inpt_tkn_cnt tokens_in, c.otpt_tkn_cnt tokens_out, c.prcs_nocs item_cnt, c.rspns_hr_ms latency_ms, (c.scs_yn = 'Y') ok, c.err_cn error_msg,
+                     c.lnkg_rnk fallback_rank, c.task_se_nm ref_type, c.task_trgt_sn ref_id, c.clot_dt created_at
+              FROM hdp.clot_log c LEFT JOIN hdp.mdl_lnkg e ON e.mdl_lnkg_cd = c.mdl_lnkg_cd"""
 
 
 def log_call(conn, *, model_id, ep, input_chars, output_chars, latency_ms, ok, error_msg=None, tokens_in=None,
              tokens_out=None, item_cnt=None, fallback_rank=0, ref_type=None, ref_id=None):
     return conn.execute(
-        """INSERT INTO ai.call_log (model_cd, endpoint_cd, input_chars, output_chars,
-           tokens_in, tokens_out, item_cnt, latency_ms, is_ok, error_txt, fallback_rank, ref_type_nm, ref_id)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING call_id""",
+        """INSERT INTO hdp.clot_log (task_mdl_cd, mdl_lnkg_cd, inpt_ltr_cnt, otpt_ltr_cnt,
+           inpt_tkn_cnt, otpt_tkn_cnt, prcs_nocs, rspns_hr_ms, scs_yn, err_cn, lnkg_rnk, task_se_nm, task_trgt_sn)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,CASE (%s)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END,%s,%s,%s,%s) RETURNING clot_sn call_id""",
         (model_id, ep["endpoint_id"], input_chars, output_chars, tokens_in,
          tokens_out, item_cnt, latency_ms, ok, (error_msg or "")[:500] or None, fallback_rank, ref_type, ref_id)).fetchone()["call_id"]
 
@@ -230,7 +230,7 @@ EMBED = {"nvidia": _embed_openai, "openai_compat": _embed_openai, "gemini": _emb
 
 # ------------------------------------------------------------------ 조회
 def get_model(conn, model_id):
-    m = conn.execute(MODEL_SQL + " WHERE model_cd=%s", (model_id,)).fetchone()
+    m = conn.execute(MODEL_SQL + " WHERE task_mdl_cd=%s", (model_id,)).fetchone()
     if not m:
         raise AIError(f"업무 모델 '{model_id}'이(가) 등록되어 있지 않습니다 (setup 실행 필요)")
     return m
@@ -238,7 +238,7 @@ def get_model(conn, model_id):
 
 def chain_endpoints(conn, model):
     rows = {r["endpoint_id"]: r for r in conn.execute(
-        EP_SQL + " WHERE endpoint_cd = ANY(%s)", (list(model["chain"] or []),))}
+        EP_SQL + " WHERE mdl_lnkg_cd = ANY(%s)", (list(model["chain"] or []),))}
     return [rows[e] for e in (model["chain"] or []) if e in rows]
 
 
@@ -480,7 +480,7 @@ def rerank(conn, query, passages, ref_type=None):
 
 # ------------------------------------------------------------------ 연결 점검 (관리자)
 def check_endpoint(conn, endpoint_id):
-    ep = conn.execute(EP_SQL + " WHERE endpoint_cd=%s", (endpoint_id,)).fetchone()
+    ep = conn.execute(EP_SQL + " WHERE mdl_lnkg_cd=%s", (endpoint_id,)).fetchone()
     if not ep:
         raise AIError("연결 없음")
     key = _key(ep)
@@ -507,6 +507,6 @@ def check_endpoint(conn, endpoint_id):
     ms = int((time.time() - t0) * 1000)
     log_call(conn, model_id=None, ep=ep, input_chars=0, output_chars=0, latency_ms=ms, ok=ok,
              error_msg=None if ok else msg, ref_type="연결점검")
-    conn.execute("""UPDATE ai.endpoint SET last_check_at=now(), last_check_ok=%s, last_check_ms=%s,
-                    last_check_txt=%s WHERE endpoint_cd=%s""", (ok, ms, msg, endpoint_id))
+    conn.execute("""UPDATE hdp.mdl_lnkg SET last_chck_dt=now(), last_chck_scs_yn=CASE (%s)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END, last_chck_rspns_ms=%s,
+                    last_chck_rslt_cn=%s WHERE mdl_lnkg_cd=%s""", (ok, ms, msg, endpoint_id))
     return {"endpoint_id": endpoint_id, "ok": ok, "latency_ms": ms, "message": msg}

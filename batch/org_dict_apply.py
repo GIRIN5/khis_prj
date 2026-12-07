@@ -71,13 +71,13 @@ def main(apply=False):
         q = lambda s, a=None: c.execute(s, a).fetchall()  # noqa: E731
 
         def org(name):
-            r = q("SELECT org_id FROM cmm.organization WHERE org_nm = %s AND is_active", (name,)) or \
-                q("SELECT n.org_id FROM cmm.org_name n JOIN cmm.organization o USING (org_id) WHERE n.org_nm = %s AND o.is_active", (name,))
+            r = q("SELECT inst_sn org_id FROM hdp.inst WHERE inst_nm = %s AND (use_yn = 'Y')", (name,)) or \
+                q("SELECT n.inst_sn org_id FROM hdp.inst_nm_list n JOIN hdp.inst o USING (inst_sn) WHERE n.inst_nm = %s AND (o.use_yn = 'Y')", (name,))
             return r[0]["org_id"] if r else None
 
         fks = q("""SELECT conrelid::regclass::text t, a.attname col FROM pg_constraint k
                    JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY(k.conkey)
-                   WHERE k.contype = 'f' AND k.confrelid = 'cmm.organization'::regclass AND conrelid <> 'cmm.org_name'::regclass""")
+                   WHERE k.contype = 'f' AND k.confrelid = 'hdp.inst'::regclass AND conrelid <> 'hdp.inst_nm_list'::regclass""")
 
         def merge_org(src, dst, cur, std, g, why):
             moved = []
@@ -86,11 +86,11 @@ def main(apply=False):
                 if k:
                     moved.append(f"{f['t']}.{f['col']} {k}")
                     n[f"통합: {f['t']}.{f['col']} 행"] += k
-            c.execute("""UPDATE cmm.org_name SET org_id = %s, name_type_cd = CASE WHEN name_type_cd = '공식' THEN '표기변형' ELSE name_type_cd END
-                         WHERE org_id = %s""", (dst, src))
-            c.execute("UPDATE cmm.organization SET is_active = FALSE, successor_org_id = %s, updated_at = now(), updated_by = %s WHERE org_id = %s",
+            c.execute("""UPDATE hdp.inst_nm_list SET inst_sn = %s, nm_type_cd = CASE WHEN nm_type_cd = '공식' THEN '표기변형' ELSE nm_type_cd END
+                         WHERE inst_sn = %s""", (dst, src))
+            c.execute("UPDATE hdp.inst SET use_yn = CASE (FALSE)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END, scsn_inst_sn = %s, mdfcn_dt = now(), mdfr_id = %s WHERE inst_sn = %s",
                       (dst, WHO, src))
-            c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
+            c.execute("""INSERT INTO hdp.chg_hstry (trgt_tbl_nm, trgt_sn, artcl_nm, chg_se_cd, chg_bfr_cn, chg_aftr_cn, chg_rsn_cn, chnrg_id)
                          VALUES ('cmm.organization', %s, 'successor_org_id', '상태변경', %s, %s, %s, %s)""",
                       (src, Jsonb({"org_nm": cur, "is_active": True}), Jsonb({"successor": std, "is_active": False, "moved": moved}),
                        f"기관 표기 통합 ({g}): {why}", WHO))
@@ -110,11 +110,11 @@ def main(apply=False):
             x, p = org(a), org(b)
             if not x or not p:
                 print(f"  ! 상위 기관 '{a}' → '{b}': 기관을 찾지 못함 (건너뜀)"); continue
-            old = q("SELECT parent_org_id FROM cmm.organization WHERE org_id = %s", (x,))[0]["parent_org_id"]
+            old = q("SELECT up_inst_sn parent_org_id FROM hdp.inst WHERE inst_sn = %s", (x,))[0]["parent_org_id"]
             if old == p:
                 n["상위 기관 이미 있음"] += 1; continue
-            c.execute("UPDATE cmm.organization SET parent_org_id = %s, updated_at = now(), updated_by = %s WHERE org_id = %s", (p, WHO, x))
-            c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
+            c.execute("UPDATE hdp.inst SET up_inst_sn = %s, mdfcn_dt = now(), mdfr_id = %s WHERE inst_sn = %s", (p, WHO, x))
+            c.execute("""INSERT INTO hdp.chg_hstry (trgt_tbl_nm, trgt_sn, artcl_nm, chg_se_cd, chg_bfr_cn, chg_aftr_cn, chg_rsn_cn, chnrg_id)
                          VALUES ('cmm.organization', %s, 'parent_org_id', '수정', %s, %s, %s, %s)""",
                       (x, Jsonb({"parent_org_id": old}), Jsonb({"parent": b}), why, WHO))
             n["상위 기관 기록"] += 1
@@ -123,22 +123,22 @@ def main(apply=False):
             x = org(a)
             if not x:
                 print(f"  ! 별칭 '{name}': 기관 '{a}'을 찾지 못함 (건너뜀)"); continue
-            have = q("SELECT org_id FROM cmm.org_name WHERE org_nm = %s", (name,))
+            have = q("SELECT inst_sn org_id FROM hdp.inst_nm_list WHERE inst_nm = %s", (name,))
             if have:
                 n["별칭 이미 있음" if have[0]["org_id"] == x else "별칭 다른 기관이 사용 중 (건너뜀)"] += 1
                 if have[0]["org_id"] != x:
                     print(f"  ! 별칭 '{name}' 은 이미 다른 기관 이름 (건너뜀)")
                 continue
-            r = c.execute("INSERT INTO cmm.org_name (org_id, org_nm, name_type_cd, is_search) VALUES (%s,%s,%s,TRUE) RETURNING org_name_id",
+            r = c.execute("INSERT INTO hdp.inst_nm_list (inst_sn, inst_nm, nm_type_cd, srch_use_yn) VALUES (%s,%s,%s,CASE (TRUE)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END) RETURNING inst_nm_sn org_name_id",
                           (x, name, typ)).fetchone()
-            c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, action_cd, after_json, reason_txt, changed_by)
+            c.execute("""INSERT INTO hdp.chg_hstry (trgt_tbl_nm, trgt_sn, chg_se_cd, chg_aftr_cn, chg_rsn_cn, chnrg_id)
                          VALUES ('cmm.org_name', %s, '등록', %s, %s, %s)""", (r["org_name_id"], Jsonb({"org": a, "name": name, "type": typ}), why, WHO))
             n["별칭 추가"] += 1
         # 4) 기관명 대조표 확정 줄
         from batch.org_std import alias_type
         cf, crs = cmp_rows()
         print(f"■ 대조표 확정=Y : {len(crs)}줄" + (f" ({cf.name})" if cf else " (대조표 파일 없음)"))
-        if crs and not q("SELECT 1 FROM information_schema.columns WHERE table_schema='cmm' AND table_name='organization' AND column_name='official_src_cd'"):
+        if crs and not q("SELECT 1 FROM information_schema.columns WHERE table_schema='hdp' AND table_name='inst' AND column_name='ofcl_src_cd'"):
             print("  ! 공식 출처 칸(official_src_cd)이 아직 없음 → 먼저  .\\.venv\\Scripts\\python -m batch.db_migrate up  (V0005) — 대조표 반영 건너뜀")
             crs = []
         for d in crs:
@@ -153,17 +153,17 @@ def main(apply=False):
                 merge_org(x, dst, cur, std, "대조표", "기관명 대조표 확정 — 같은 표준명")
                 x = dst
             else:
-                nm = q("SELECT org_nm FROM cmm.organization WHERE org_id = %s", (x,))[0]["org_nm"]
+                nm = q("SELECT inst_nm org_nm FROM hdp.inst WHERE inst_sn = %s", (x,))[0]["org_nm"]
                 if nm != std:                                      # 이름 바꾸기 (지금 이름은 표기변형으로 남김)
-                    c.execute("UPDATE cmm.org_name SET name_type_cd = '표기변형' WHERE org_id = %s AND name_type_cd IN ('공식', '표기')", (x,))
-                    if q("SELECT 1 FROM cmm.org_name WHERE org_id = %s AND org_nm = %s", (x, std)):
-                        c.execute("UPDATE cmm.org_name SET name_type_cd = '표기' WHERE org_id = %s AND org_nm = %s", (x, std))
+                    c.execute("UPDATE hdp.inst_nm_list SET nm_type_cd = '표기변형' WHERE inst_sn = %s AND nm_type_cd IN ('공식', '표기')", (x,))
+                    if q("SELECT 1 FROM hdp.inst_nm_list WHERE inst_sn = %s AND inst_nm = %s", (x, std)):
+                        c.execute("UPDATE hdp.inst_nm_list SET nm_type_cd = '표기' WHERE inst_sn = %s AND inst_nm = %s", (x, std))
                     else:
-                        c.execute("INSERT INTO cmm.org_name (org_id, org_nm, name_type_cd, is_search) VALUES (%s,%s,'표기',TRUE)", (x, std))
-                    if not q("SELECT 1 FROM cmm.org_name WHERE org_id = %s AND org_nm = %s", (x, nm)):
-                        c.execute("INSERT INTO cmm.org_name (org_id, org_nm, name_type_cd, is_search) VALUES (%s,%s,'표기변형',TRUE)", (x, nm))
-                    c.execute("UPDATE cmm.organization SET org_nm = %s, updated_at = now(), updated_by = %s WHERE org_id = %s", (std, WHO, x))
-                    c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
+                        c.execute("INSERT INTO hdp.inst_nm_list (inst_sn, inst_nm, nm_type_cd, srch_use_yn) VALUES (%s,%s,'표기',CASE (TRUE)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END)", (x, std))
+                    if not q("SELECT 1 FROM hdp.inst_nm_list WHERE inst_sn = %s AND inst_nm = %s", (x, nm)):
+                        c.execute("INSERT INTO hdp.inst_nm_list (inst_sn, inst_nm, nm_type_cd, srch_use_yn) VALUES (%s,%s,'표기변형',CASE (TRUE)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END)", (x, nm))
+                    c.execute("UPDATE hdp.inst SET inst_nm = %s, mdfcn_dt = now(), mdfr_id = %s WHERE inst_sn = %s", (std, WHO, x))
+                    c.execute("""INSERT INTO hdp.chg_hstry (trgt_tbl_nm, trgt_sn, artcl_nm, chg_se_cd, chg_bfr_cn, chg_aftr_cn, chg_rsn_cn, chnrg_id)
                                  VALUES ('cmm.organization', %s, 'org_nm', '수정', %s, %s, %s, %s)""",
                               (x, Jsonb({"org_nm": nm}), Jsonb({"org_nm": std}), f"기관명 대조표 확정 ({cf.name})", WHO))
                     print(f"  이름 '{nm}' → '{std}'"); n["표준명으로 이름 바꿈"] += 1
@@ -173,12 +173,12 @@ def main(apply=False):
             basis = dict(official_src_cd=src if src in SRC_OK else None, official_src_key=str(d.get("출처 코드") or "") or None,
                          basis_url=str(d.get("근거 URL") or "") or None, basis_file_nm=str(d.get("기준 파일") or "") or None,
                          confirmed_by=str(d.get("확인자") or "").strip() or WHO, confirmed_dt=when)
-            old = q("SELECT official_src_cd, official_src_key, basis_url, basis_file_nm, confirmed_by, confirmed_dt FROM cmm.organization WHERE org_id = %s", (x,))[0]
+            old = q("SELECT ofcl_src_cd official_src_cd, ofcl_src_idntf_no official_src_key, bss_url_addr basis_url, crtr_file_nm basis_file_nm, idfr_id confirmed_by, to_date(idnty_ymd, 'YYYYMMDD') confirmed_dt FROM hdp.inst WHERE inst_sn = %s", (x,))[0]
             if {k: (str(v) if v is not None else None) for k, v in old.items()} != {k: (str(v) if v is not None else None) for k, v in basis.items()}:
-                c.execute("""UPDATE cmm.organization SET official_src_cd=%(official_src_cd)s, official_src_key=%(official_src_key)s, basis_url=%(basis_url)s,
-                             basis_file_nm=%(basis_file_nm)s, confirmed_by=%(confirmed_by)s, confirmed_dt=%(confirmed_dt)s,
-                             updated_at=now(), updated_by=%(who)s WHERE org_id=%(x)s""", dict(basis, who=WHO, x=x))
-                c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
+                c.execute("""UPDATE hdp.inst SET ofcl_src_cd=%(official_src_cd)s, ofcl_src_idntf_no=%(official_src_key)s, bss_url_addr=%(basis_url)s,
+                             crtr_file_nm=%(basis_file_nm)s, idfr_id=%(confirmed_by)s, idnty_ymd=to_char((%(confirmed_dt)s)::date, 'YYYYMMDD'),
+                             mdfcn_dt=now(), mdfr_id=%(who)s WHERE inst_sn=%(x)s""", dict(basis, who=WHO, x=x))
+                c.execute("""INSERT INTO hdp.chg_hstry (trgt_tbl_nm, trgt_sn, artcl_nm, chg_se_cd, chg_bfr_cn, chg_aftr_cn, chg_rsn_cn, chnrg_id)
                              VALUES ('cmm.organization', %s, 'official_src_cd', '수정', %s, %s, %s, %s)""",
                           (x, Jsonb({k: str(v) if v is not None else None for k, v in old.items()}),
                            Jsonb({k: str(v) if v is not None else None for k, v in basis.items()}), "기관 표준명 근거 기록", WHO))
@@ -189,20 +189,20 @@ def main(apply=False):
                 if not p:
                     print(f"  ! 상위 기관 '{par}' 을 찾지 못함 ('{std}')")
                 else:
-                    oldp = q("SELECT parent_org_id FROM cmm.organization WHERE org_id = %s", (x,))[0]["parent_org_id"]
+                    oldp = q("SELECT up_inst_sn parent_org_id FROM hdp.inst WHERE inst_sn = %s", (x,))[0]["parent_org_id"]
                     if oldp != p:
-                        c.execute("UPDATE cmm.organization SET parent_org_id = %s, updated_at = now(), updated_by = %s WHERE org_id = %s", (p, WHO, x))
-                        c.execute("""INSERT INTO cmm.audit_log (entity_nm, entity_id, field_nm, action_cd, before_json, after_json, reason_txt, changed_by)
+                        c.execute("UPDATE hdp.inst SET up_inst_sn = %s, mdfcn_dt = now(), mdfr_id = %s WHERE inst_sn = %s", (p, WHO, x))
+                        c.execute("""INSERT INTO hdp.chg_hstry (trgt_tbl_nm, trgt_sn, artcl_nm, chg_se_cd, chg_bfr_cn, chg_aftr_cn, chg_rsn_cn, chnrg_id)
                                      VALUES ('cmm.organization', %s, 'parent_org_id', '수정', %s, %s, %s, %s)""",
                                   (x, Jsonb({"parent_org_id": oldp}), Jsonb({"parent": par}), "기관명 대조표 확정", WHO))
                         n["상위 기관 기록"] += 1
             for a in [a.strip() for a in re.split(r"\s*/\s*", str(d.get("별칭 (규칙)") or "")) if a.strip()]:
-                have = q("SELECT org_id FROM cmm.org_name WHERE org_nm = %s", (a,))
+                have = q("SELECT inst_sn org_id FROM hdp.inst_nm_list WHERE inst_nm = %s", (a,))
                 if have:
                     if have[0]["org_id"] != x:
                         print(f"  ! 별칭 '{a}' 은 이미 다른 기관 이름 (건너뜀)")
                     continue
-                c.execute("INSERT INTO cmm.org_name (org_id, org_nm, name_type_cd, is_search) VALUES (%s,%s,%s,TRUE)",
+                c.execute("INSERT INTO hdp.inst_nm_list (inst_sn, inst_nm, nm_type_cd, srch_use_yn) VALUES (%s,%s,%s,CASE (TRUE)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END)",
                           (x, a, alias_type(a, d.get("목록상 공식 이름") or "")))
                 n["별칭 추가"] += 1
         if not apply:
@@ -211,9 +211,9 @@ def main(apply=False):
         else:
             c.commit()
             print("■ 반영 완료 → 검색 문서 다시 만들기 + 인수 시험")
-            c.execute("CALL srch.refresh_search_safe(NULL::bigint[], %s, %s, %s)", ("기관 표준명 · 별칭 사전 반영", WHO, False))
+            c.execute("CALL hdp.refresh_search_safe(NULL::bigint[], %s, %s, %s)", ("기관 표준명 · 별칭 사전 반영", WHO, False))
             c.commit()
-            r = q("SELECT status_cd, pass_cnt, fail_cnt, fail_txt FROM srch.refresh_run ORDER BY refresh_id DESC LIMIT 1")
+            r = q("SELECT stts_cd status_cd, pass_case_cnt pass_cnt, fail_case_cnt fail_cnt, fail_cn fail_txt FROM hdp.srch_updt_hstry ORDER BY updt_sn DESC LIMIT 1")
             if r:
                 print(f"  검색 갱신: {r[0]['status_cd']} · 시험 통과 {r[0]['pass_cnt']} · 실패 {r[0]['fail_cnt']}" + (f"\n  {r[0]['fail_txt']}" if r[0]["fail_txt"] else ""))
         for k, v in n.items():

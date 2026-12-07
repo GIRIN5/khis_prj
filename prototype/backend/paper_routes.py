@@ -44,27 +44,27 @@ def paper(pmid: str, conn=Depends(_db)):
 @admin.get("/datasets/{dataset_id}")
 def link_view(dataset_id: int, verdict: str = "", approval: str = "", conn=Depends(_db)):
     rule = P.rule_of(conn, dataset_id)
-    ds = conn.execute("""SELECT coalesce(s.title, d.dataset_cd) title, s.org_nm publisher, d.dataset_cd dataset_code FROM meta.dataset d
-                         LEFT JOIN LATERAL (SELECT title, org_nm FROM srch.search_doc x WHERE x.dataset_id=d.dataset_id
-                                            ORDER BY (x.offering_cd=d.dataset_cd) DESC LIMIT 1) s ON TRUE
-                         WHERE d.dataset_id=%s""", (dataset_id,)).fetchone()
-    cnt = conn.execute("""SELECT verdict_cd verdict, coalesce(approval_cd,'대기') approval, count(*) n FROM rsch.dataset_document
-                          WHERE dataset_id=%s GROUP BY 1,2""", (dataset_id,)).fetchall()
+    ds = conn.execute("""SELECT coalesce(s.title, d.datst_cd) title, s.org_nm publisher, d.datst_cd dataset_code FROM hdp.datst d
+                         LEFT JOIN LATERAL (SELECT ttl title, inst_nm org_nm FROM hdp.srch_doc x WHERE x.datst_sn=d.datst_sn
+                                            ORDER BY (x.pvsn_cd=d.datst_cd) DESC LIMIT 1) s ON TRUE
+                         WHERE d.datst_sn=%s""", (dataset_id,)).fetchone()
+    cnt = conn.execute("""SELECT jgmt_cd verdict, coalesce(aprv_cd,'대기') approval, count(*) n FROM hdp.datst_ltrt
+                          WHERE datst_sn=%s GROUP BY 1,2""", (dataset_id,)).fetchall()
     cond, p = "", {"d": dataset_id}
     if verdict:
-        cond += " AND dp.verdict_cd=%(v)s"
+        cond += " AND dp.jgmt_cd=%(v)s"
         p["v"] = verdict
     if approval:
-        cond += " AND coalesce(dp.approval_cd,'대기')=%(a)s"
+        cond += " AND coalesce(dp.aprv_cd,'대기')=%(a)s"
         p["a"] = approval
-    rows = conn.execute(f"""SELECT dp.dataset_id, pb.source_key pmid, dp.verdict_cd verdict,
-                                   concat_ws(' — ', dp.judge_reason_txt, dp.evidence_txt) reason, pb.oneline_ko ai_summary,
-                                   concat_ws(' ', dp.judged_by_cd, '(' || dp.judge_model_nm || ')') reviewer, dp.judged_at reviewed_at,
-                                   dp.judged_by_cd, dp.link_level_cd, dp.approval_cd approval, dp.approved_by, dp.approved_at, dp.found_at,
-                                   pb.title, pb.venue_nm journal, pb.pub_yr pub_year, left(pb.abstract_txt, 600) abstract
-                            FROM rsch.dataset_document dp JOIN rsch.document pb USING (document_id)
-                            WHERE dp.dataset_id=%(d)s {cond} ORDER BY (dp.verdict_cd='확인' AND dp.approval_cd IS NULL) DESC,
-                            pb.pub_dt DESC NULLS LAST, pb.pub_yr DESC NULLS LAST LIMIT 200""", p).fetchall()
+    rows = conn.execute(f"""SELECT dp.datst_sn dataset_id, pb.src_idntf_no pmid, dp.jgmt_cd verdict,
+                                   concat_ws(' — ', dp.jgmt_rsn_cn, dp.bss_cn) reason, pb.smry_cn ai_summary,
+                                   concat_ws(' ', dp.jgmt_mnbd_cd, '(' || dp.jgmt_mdl_nm || ')') reviewer, dp.jgmt_dt reviewed_at,
+                                   dp.jgmt_mnbd_cd judged_by_cd, dp.lnkg_level_cd link_level_cd, dp.aprv_cd approval, dp.autzr_id approved_by, dp.aprv_dt approved_at, dp.lnkg_dt found_at,
+                                   pb.ttl title, pb.ispl_nm journal, (pb.pblcn_yr)::int pub_year, left(pb.abst_cn, 600) abstract
+                            FROM hdp.datst_ltrt dp JOIN hdp.ltrt pb USING (ltrt_sn)
+                            WHERE dp.datst_sn=%(d)s {cond} ORDER BY (dp.jgmt_cd='확인' AND dp.aprv_cd IS NULL) DESC,
+                            to_date(pb.pblcn_ymd, 'YYYYMMDD') DESC NULLS LAST, (pb.pblcn_yr)::int DESC NULLS LAST LIMIT 200""", p).fetchall()
     return {"dataset": ds, "rule": rule, "counts": cnt, "rows": rows}
 
 
@@ -73,16 +73,16 @@ def rule_save(dataset_id: int, b: dict = Body(...), conn=Depends(_db)):
     r = P.rule_of(conn, dataset_id)
     yrs = int(b.get("years") or P.YEARS)
     if r:
-        conn.execute("""UPDATE rsch.search_query SET query_txt=%s, criteria_txt=%s, author_cd='사람',
-                        spec_json = coalesce(spec_json, '{}'::jsonb) || jsonb_build_object('recent_yrs', %s::int),
-                        period_from_yr=%s, period_to_yr=%s WHERE query_id=%s""",
+        conn.execute("""UPDATE hdp.srch_cnd SET srch_cnd_cn=%s, jgmt_crtr_cn=%s, wrt_mnbd_cd='사람',
+                        rul_inpt_cn = coalesce(rul_inpt_cn, '{}'::jsonb) || jsonb_build_object('recent_yrs', %s::int),
+                        clct_bgng_yr=(%s)::text, clct_end_yr=(%s)::text WHERE srch_cnd_sn=%s""",
                      (b.get("query") or "", b.get("criteria"), yrs, P.year_from(yrs), P.year_from(1), r["query_id"]))
     else:
-        cd = conn.execute("SELECT dataset_cd FROM meta.dataset WHERE dataset_id=%s", (dataset_id,)).fetchone()["dataset_cd"]
-        st = conn.execute("SELECT query_set_cd FROM rsch.search_query WHERE is_active AND source_cd='PUBMED' LIMIT 1").fetchone()
-        conn.execute("""INSERT INTO rsch.search_query (query_cd, query_set_cd, source_cd, author_cd, dataset_ids, query_txt, criteria_txt,
-                        spec_json, period_from_yr, period_to_yr) VALUES (%s,%s,'PUBMED','사람',%s,%s,%s,%s,%s,%s)
-                        ON CONFLICT (query_set_cd, source_cd, query_cd) DO NOTHING""",
+        cd = conn.execute("SELECT datst_cd dataset_cd FROM hdp.datst WHERE datst_sn=%s", (dataset_id,)).fetchone()["dataset_cd"]
+        st = conn.execute("SELECT srch_cnd_bndl_cd query_set_cd FROM hdp.srch_cnd WHERE (use_yn = 'Y') AND src_cd='PUBMED' LIMIT 1").fetchone()
+        conn.execute("""INSERT INTO hdp.srch_cnd (srch_cnd_cd, srch_cnd_bndl_cd, src_cd, wrt_mnbd_cd, datst_sn_list, srch_cnd_cn, jgmt_crtr_cn,
+                        rul_inpt_cn, clct_bgng_yr, clct_end_yr) VALUES (%s,%s,'PUBMED','사람',%s,%s,%s,%s,(%s)::text,(%s)::text)
+                        ON CONFLICT (srch_cnd_bndl_cd, src_cd, srch_cnd_cd) DO NOTHING""",
                      (f"D{dataset_id}", st["query_set_cd"] if st else "사람", [dataset_id], b.get("query") or "", b.get("criteria"),
                       Jsonb({"recent_yrs": yrs, "dataset_cd": cd}), P.year_from(yrs), P.year_from(1)))
     return {"ok": True}

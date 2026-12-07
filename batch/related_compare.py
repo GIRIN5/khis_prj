@@ -32,10 +32,10 @@ OUT = config.ROOT / "data" / "related"
 def load(c):
     docs = RL._load(c)
     emb = {r["offering_id"]: r["embedding"] for r in c.execute(
-        "SELECT offering_id, embedding FROM srch.search_doc WHERE embedding IS NOT NULL")}
-    code = {r["offering_id"]: r["offering_cd"] for r in c.execute("SELECT offering_id, offering_cd FROM srch.search_doc")}
+        "SELECT pvsn_sn offering_id, embd_vctr embedding FROM hdp.srch_doc WHERE embd_vctr IS NOT NULL")}
+    code = {r["offering_id"]: r["offering_cd"] for r in c.execute("SELECT pvsn_sn offering_id, pvsn_cd offering_cd FROM hdp.srch_doc")}
     kw = {r["offering_id"]: set(k.strip().lower() for k in (r["keywords"] or []) if k and len(k.strip()) >= 2) for r in c.execute(
-        "SELECT offering_id, keywords FROM srch.search_doc")}
+        "SELECT pvsn_sn offering_id, kywd_list keywords FROM hdp.srch_doc")}
     for r in docs:
         r["emb"] = emb.get(r["offering_id"])
         r["code"] = code.get(r["offering_id"])

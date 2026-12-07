@@ -18,7 +18,7 @@ from backend.services import search as SR
 
 def main():
     with psycopg.connect(config.portal_dsn(), row_factory=dict_row) as c:
-        miss = c.execute("SELECT count(*) n FROM srch.search_doc WHERE embedding IS NULL").fetchone()["n"]
+        miss = c.execute("SELECT count(*) n FROM hdp.srch_doc WHERE embd_vctr IS NULL").fetchone()["n"]
         print(f"벡터 없는 검색 문서: {miss}건")
         n = SR.embed_search_index(c, only_missing="--all" not in sys.argv)
         c.commit()

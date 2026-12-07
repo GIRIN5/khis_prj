@@ -7,6 +7,7 @@ DB 구조를 바꿀 때는 db/migrations/ 에 번호 붙은 SQL 파일을 하나
   python -m batch.db_migrate up              안 된 파일을 번호 순서대로 적용 (파일 하나 = 트랜잭션 하나)
   python -m batch.db_migrate baseline        지금 DB 를 V0001 기준선으로 표시만 (이미 운영 중인 개발 DB에 처음 한 번)
   python -m batch.db_migrate make-baseline   지금 DB 의 구조를 V0001__baseline.sql 로 뽑음 (pg_dump 필요, 개발 PC에서 한 번)
+  python -m batch.db_migrate schema-dump     지금 DB 구조만 data/db/스키마_YYMMDD.sql 로 뽑음 (데이터 없음 · 마이그레이션 시험용, 12/7)
 
 파일 이름: V0002__짧은_설명.sql  (V + 4자리 번호 + 밑줄 두 개)
 """
@@ -23,7 +24,7 @@ import psycopg
 from backend.core import config
 
 DIR = Path(__file__).resolve().parent.parent / "db" / "migrations"
-SCHEMAS = ["cmm", "meta", "srch", "rsch", "aply", "ai"]
+SCHEMAS = ["hdp"]   # 12/7 V0013: com · mtdt · srch · rsch · aply · ai → hdp 하나로 (이름은 임시)
 NAME = re.compile(r"^V(\d{4})__[\w가-힣]+\.sql$")
 
 
@@ -97,10 +98,26 @@ def make_baseline():
     print(f"만듦: {out} ({len(sql):,}자) — 이어서 이 개발 DB에는 'baseline' 으로 표시만 하세요"); return 0
 
 
+def schema_dump():
+    """지금 DB 구조(데이터 없음)를 파일로 — 새 마이그레이션을 다른 PC의 빈 DB에서 미리 시험할 때 (12/7)"""
+    import datetime as dt
+    exe = shutil.which("pg_dump") or next((str(p) for p in sorted(Path("C:/Program Files/PostgreSQL").glob("*/bin/pg_dump.exe"), reverse=True)), None)
+    if not exe:
+        print("pg_dump 를 찾을 수 없습니다 (PostgreSQL bin 폴더를 PATH 에 추가)"); return 1
+    out = DIR.parent.parent / "data" / "db" / f"스키마_{dt.date.today():%y%m%d}.sql"
+    env = {**os.environ, "PGPASSWORD": config.PGPASSWORD}
+    args = [exe, "-h", config.PGHOST, "-p", str(config.PGPORT), "-U", config.PGUSER, "-d", config.PORTAL_DB,
+            "--schema-only", "--no-owner", "--no-privileges", "-f", str(out)]
+    subprocess.run(args, env=env, check=True)
+    print(f"만듦: {out} ({out.stat().st_size:,}바이트)"); return 0
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     if cmd == "make-baseline":
         return make_baseline()
+    if cmd == "schema-dump":
+        return schema_dump()
     with psycopg.connect(config.portal_dsn(), autocommit=True) as c:
         ensure(c)
         return {"status": lambda: status(c) or 0, "up": lambda: up(c), "baseline": lambda: baseline(c)}.get(cmd, lambda: print(__doc__) or 1)()

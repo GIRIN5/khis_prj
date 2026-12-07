@@ -175,18 +175,21 @@ export function AuthorLine({ p, onAuthor, n = 2 }) {
   return <span className="au">{au.map((a, i) => <span key={i}>{i > 0 && ", "}{name(a, i)}</span>)}{more && ", et al."}</span>;
 }
 
-/** 논문 한 편 (12/1 개편): 배경 있는 칸 하나 = 논문 하나. 제목(원문 새 창) · 출처 배지 / 국문·영문 제목 / 한 줄 요약 / 저자 · 학술지 · 연도 / 사용 데이터 */
-export function PaperCard({ p, onAuthor, right }) {
-  const ds = p.datasets || [];
+/** 논문 한 편 (12/7 통일 — 연구정보 · 데이터셋 상세 같은 모양)
+ *  제목(원문 새 창) + 출처 글자 배지 / 국문·영문 제목 / AI 요약 / 저자 · 학술지 · 연도 / 사용 데이터(상세에서는 self 를 빼고 '함께 쓴 데이터') */
+export function PaperCard({ p, onAuthor, right, self }) {
+  const all = p.datasets || [];
+  const ds = self != null ? all.filter((d) => String(d.dataset_id) !== String(self)) : all;
+  const label = self != null ? "함께 쓴 데이터" : "사용 데이터";
   return (
     <div className="pcard pcard2">
-      <div className="pt"><a href={paperUrl(p)} target="_blank" rel="noreferrer">{p.title}</a><Badge>{isKci(p) ? "KCI" : "PubMed"}</Badge></div>
+      <div className="pt"><a href={paperUrl(p)} target="_blank" rel="noreferrer">{p.title}</a><span className="src">{isKci(p) ? "KCI" : "PubMed"}</span></div>
       {p.title_en && p.title_en !== p.title && <div className="pt2">{p.title_en}</div>}
       {p.ai_summary && <div className="ps"><span className="ai-tag">AI 요약</span>{p.ai_summary}</div>}
       <div className="pm"><AuthorLine p={p} onAuthor={onAuthor} />{(p.authors || []).length > 0 && " · "}{[p.journal, p.pub_year].filter(Boolean).join(" · ")}</div>
-      {(ds.length > 0 || p.dataset_title) && <div className="pd">사용 데이터 {ds.slice(0, 3).map((d, i) => (
+      {(ds.length > 0 || (self == null && p.dataset_title)) && <div className="pd">{label} {ds.slice(0, 3).map((d, i) => (
         <span key={d.dataset_id}>{i > 0 && ", "}<a className="ds" onClick={() => go(`/dataset/${d.dataset_id}`)}>{d.title}</a></span>))}
-        {ds.length > 3 && <span className="muted"> 외 {ds.length - 3}</span>}{p.dataset_title && <span className="ds">{p.dataset_title}</span>}</div>}
+        {ds.length > 3 && <span className="muted"> 외 {ds.length - 3}</span>}{self == null && p.dataset_title && <span className="ds">{p.dataset_title}</span>}</div>}
       {right}
     </div>
   );

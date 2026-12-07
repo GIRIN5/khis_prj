@@ -40,9 +40,9 @@ def main():
             off2code.setdefault(o, d["code"])
     # 1) 의정원 판정으로 검증
     best = {}
-    for r in conn.execute("""SELECT o.offering_cd, p.source_key pmid, dp.verdict_cd v, coalesce(p.title,'') t, coalesce(p.abstract_txt,'') ab
-                             FROM rsch.dataset_document dp JOIN rsch.document p USING (document_id) JOIN meta.offering o USING (dataset_id)
-                             WHERE p.source_cd = 'PUBMED' AND dp.judged_by_cd = '의정원'"""):     # 12/4 v0.3 테이블
+    for r in conn.execute("""SELECT o.pvsn_cd offering_cd, p.src_idntf_no pmid, dp.jgmt_cd v, coalesce(p.ttl,'') t, coalesce(p.abst_cn,'') ab
+                             FROM hdp.datst_ltrt dp JOIN hdp.ltrt p USING (ltrt_sn) JOIN hdp.pvsn o USING (datst_sn)
+                             WHERE p.src_cd = 'PUBMED' AND dp.jgmt_mnbd_cd = '의정원'"""):     # 12/4 v0.3 테이블
         code = off2code.get(r["offering_cd"])
         if code and ((code, r["pmid"]) not in best or r["v"] == "확인"):
             best[(code, r["pmid"])] = r
@@ -64,7 +64,7 @@ def main():
         if "2025:2026[dp]" in k["term"]:
             for d in k["ds"]:
                 ds_from[d] = 2025
-    off2ds = {r["offering_cd"]: r["dataset_id"] for r in conn.execute("SELECT offering_cd, dataset_id FROM meta.offering")}
+    off2ds = {r["offering_cd"]: r["dataset_id"] for r in conn.execute("SELECT pvsn_cd offering_cd, datst_sn dataset_id FROM hdp.pvsn")}
     offs_of = defaultdict(set)
     with open(out / "ours.csv", encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):

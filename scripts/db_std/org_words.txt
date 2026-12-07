@@ -1,0 +1,26 @@
+# 기관 표준 단어 — 공통표준(8차)에 없어 기관이 정의 (한글 | 약어 | 영문 | 설명)
+AI | AI | Artificial Intelligence | 인공지능. 업무에 쓰는 AI 모델
+코호트 | COHRT | Cohort | 연구 대상자 집단
+에이전트 | AGT | Agent | 의료기관에 설치하는 연계 소프트웨어
+카탈로그 | CTLG | Catalog | 데이터셋 목록 (dcat:Catalog)
+이벤트 | EVT | Event | 화면 이용 · 연계 실행 등 기록 단위
+임베딩 | EMBD | Embedding | 글을 의미 벡터로 바꾼 것
+벡터 | VCTR | Vector | 수치 배열
+차원 | DIM | Dimension | 벡터의 길이
+밀리초 | MS | Millisecond | 1/1000초
+섹션 | SECT | Section | 문서 안 구획
+해시 | HASH | Hash | 원문을 되돌릴 수 없게 바꾼 값
+클래스 | CLS | Class | 메타데이터 표준의 분류 (dcat 클래스)
+행 | ROW | Row | 테이블의 행
+자료집 | DTBK | Data Book | 데이터 상세 안내 문서 (의정원 D-03)
+공식 | OFCL | Official | 공식 자료에 기재된
+난이도 | DFCLT | Difficulty | 자료 구득 난이도
+결합 | CMBN | Combination | 여러 자료를 결합해 제공
+패턴 | PTRN | Pattern | 일치를 찾는 형식
+RDF | RDF | Resource Description Framework | 메타데이터 표현 표준
+DOI | DOI | Digital Object Identifier | 디지털 객체 식별자
+ORCID | ORCID | Open Researcher and Contributor ID | 연구자 식별자
+교신저자 | CRAUT | Corresponding Author | 교신 저자
+강제 | FRC | Force | 실패를 알고도 반영
+필터 | FLTR | Filter | 검색 조건 선택
+뷰 | VIEW | View | (테이블 한글명에만 씀)

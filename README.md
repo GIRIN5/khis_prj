@@ -23,7 +23,7 @@
 
 | 기능 | 화면 | API | 로직 |
 |---|---|---|---|
-| 데이터셋 검색 | `frontend/src/pages/Search.jsx` | `backend/api/v1.py` `/api/v1/datasets/search` | `backend/services/search.py` → DB 함수 `srch.search_full` (`db/sql/v03_search_full.sql`) |
+| 데이터셋 검색 | `frontend/src/pages/Search.jsx` | `backend/api/v1.py` `/api/v1/datasets/search` | `backend/services/search.py` → DB 함수 `hdp.search_full` (`db/sql/v03_search_full.sql`) |
 | 상세 | `frontend/src/pages/DatasetDetail.jsx` | `backend/api/v1.py` `/api/v1/datasets/{id}` | `backend/services/metadata.py` `version_detail` |
 | 주제 · 통계(시작 화면) | `frontend/src/pages/Home.jsx` | `/api/v1/topics` · `/api/v1/stats/summary` | `backend/api/v1.py` |
 | 자동완성 | `frontend/src/components/Suggest.jsx` | `/api/v1/search/suggest` | `backend/api/v1.py` |

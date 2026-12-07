@@ -49,14 +49,14 @@ def main():
         hn[norm(k)].append(k)
     with psycopg.connect(config.portal_dsn(), row_factory=dict_row) as c:
         orgs = c.execute("""
-            SELECT o.org_id, o.org_cd, o.org_nm, o.org_type_cd, o.found_type_cd, p.org_nm parent_nm, p.found_type_cd parent_found,
-                   (SELECT count(DISTINCT v.dataset_id) FROM meta.dataset_version v JOIN meta.dataset d USING (dataset_id)
-                     WHERE v.provider_org_id = o.org_id AND d.current_version_id = v.dataset_version_id) ds_cnt,
-                   (SELECT count(*) FROM meta.catalog k WHERE k.publisher_org_id = o.org_id) cat_cnt,
-                   (SELECT string_agg(n.org_nm || '(' || n.name_type_cd || ')', ', ' ORDER BY n.name_type_cd, n.org_nm)
-                      FROM cmm.org_name n WHERE n.org_id = o.org_id AND n.org_nm <> o.org_nm) names
-              FROM cmm.organization o LEFT JOIN cmm.organization p ON p.org_id = o.parent_org_id
-             WHERE o.is_active ORDER BY o.org_cd""").fetchall()
+            SELECT o.inst_sn org_id, o.inst_cd org_cd, o.inst_nm org_nm, o.inst_type_cd org_type_cd, o.fndn_se_cd found_type_cd, p.inst_nm parent_nm, p.fndn_se_cd parent_found,
+                   (SELECT count(DISTINCT v.datst_sn) FROM hdp.datst_ver v JOIN hdp.datst d USING (datst_sn)
+                     WHERE v.pvsn_inst_sn = o.inst_sn AND d.now_ver_sn = v.datst_ver_sn) ds_cnt,
+                   (SELECT count(*) FROM hdp.ctlg k WHERE k.pblcn_inst_sn = o.inst_sn) cat_cnt,
+                   (SELECT string_agg(n.inst_nm || '(' || n.nm_type_cd || ')', ', ' ORDER BY n.nm_type_cd, n.inst_nm)
+                      FROM hdp.inst_nm_list n WHERE n.inst_sn = o.inst_sn AND n.inst_nm <> o.inst_nm) names
+              FROM hdp.inst o LEFT JOIN hdp.inst p ON p.inst_sn = o.up_inst_sn
+             WHERE (o.use_yn = 'Y') ORDER BY o.inst_cd""").fetchall()
     rows, groups = [], defaultdict(list)
     for o in orgs:
         nm = o["org_nm"]

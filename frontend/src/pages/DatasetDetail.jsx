@@ -5,7 +5,7 @@ import { go } from "../router";
 import { useCart } from "../store";
 import { Badge, Btn, Empty, Icon, Overlay, Spinner } from "../components/ui";
 import { on, SOON } from "../features";
-import { CHANNEL_KO, KCI_URL, isKci, fmtN, KwChip } from "../components/Catalog";
+import { CHANNEL_KO, fmtN, KwChip, PaperCard, ResearcherDrawer } from "../components/Catalog";
 
 
 export default function DatasetDetail({ route }) {
@@ -16,6 +16,7 @@ export default function DatasetDetail({ route }) {
   const [papers, setPapers] = useState([]);
   const [busy, setBusy] = useState(false);
   const [codeSet, setCodeSet] = useState(null);
+  const [who, setWho] = useState(null);   // 저자 누르면 그 연구자의 논문 (연구정보와 같은 동작)
   const { has, toggle } = useCart();
   useEffect(() => {
     const p = new URLSearchParams();
@@ -88,18 +89,17 @@ export default function DatasetDetail({ route }) {
             </div>}
 
             <div className="card" id="papers"><h3>이 데이터로 연구된 논문{pc.total > 0 && <span className="cnt">{fmtN(pc.total)}편</span>}</h3>
-              {papers.length ? <div className="plist">{papers.map((p) => <PaperRow key={`${p.source}-${p.pmid}`} p={p} self={id} />)}</div>
+              {papers.length ? <div className="plist2">{papers.map((p) => <PaperCard key={`${p.source}-${p.pmid}`} p={p} self={id} onAuthor={setWho} />)}</div>
                 : <div className="muted">아직 연결된 논문이 없습니다.</div>}
               {pc.total > papers.length && <div className="row center mt"><Btn size="sm" disabled={busy} onClick={more}>{busy ? "불러오는 중…" : `더 보기 (${fmtN(pc.total - papers.length)}편 남음)`}</Btn></div>}
             </div>
 
-            {d.related?.length > 0 && <>
-              <div className="sec-title" style={{ marginTop: 10 }}><h2>관련 데이터셋</h2></div>
+            {d.related?.length > 0 && <div className="card"><h3>관련 데이터셋</h3>
               <div className="rel-grid">{d.related.map((r) => (
                 <a key={r.dataset_id} className="rel-card" onClick={() => go(`/dataset/${r.dataset_id}${r.offering_id ? `?o=${r.offering_id}` : ""}`)}>
                   <div className="t">{r.title}</div>
                   <div className="muted small">{r.organization}{r.paper_count ? ` · 논문 ${fmtN(r.paper_count)}편` : ""}</div></a>))}</div>
-            </>}
+            </div>}
           </div>
 
           <div className="sticky-side">
@@ -124,6 +124,7 @@ export default function DatasetDetail({ route }) {
         </div>
       </div>
       {codeSet && <CodeModal id={codeSet} onClose={() => setCodeSet(null)} />}
+      {who && <ResearcherDrawer id={who} onClose={() => setWho(null)} />}
     </>
   );
 }
@@ -174,22 +175,6 @@ function InfoGroups({ d }) {
           </tbody></table></div>))}
     </div>}
   </>;
-}
-
-/** 논문 한 편 (11/30) — 제목 · 학술지 · 연도 · 출처 · 한글 요약(2줄)만. 저자 · 검수 표시 · 판정 근거는 보이지 않음 */
-function PaperRow({ p, self }) {
-  const url = isKci(p) ? KCI_URL(p.pmid) : `https://pubmed.ncbi.nlm.nih.gov/${p.pmid}/`;
-  const open = () => window.open(url, "_blank", "noopener");   // 12/1: 논문 상세 화면은 잠시 끔 — 원문으로
-  const others = (p.datasets || []).filter((x) => x.dataset_id !== self);
-  return (
-    <div className="prow" onClick={open}>
-      <div className="pt">{p.title}</div>
-      <div className="pm"><span className="src">{isKci(p) ? "KCI" : "PubMed"}</span>{[p.journal, p.pub_year].filter(Boolean).join(" · ")}</div>
-      {p.ai_summary && <div className="ps"><span className="ai-tag">AI 요약</span>{p.ai_summary}</div>}
-      {others.length > 0 && <div className="pw" onClick={(e) => e.stopPropagation()}>함께 쓴 데이터 {others.slice(0, 2).map((x) => (
-        <a key={x.dataset_id} onClick={() => go(`/dataset/${x.dataset_id}`)}>{x.title}</a>))}{others.length > 2 && <span> 외 {others.length - 2}</span>}</div>}
-    </div>
-  );
 }
 
 function TableBlock({ t, onCode }) {

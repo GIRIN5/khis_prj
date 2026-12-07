@@ -21,18 +21,18 @@ OUTCOME_DOMAINS = ("Condition", "Procedure", "Visit")
 
 # ------------------------------------------------------------------ 어휘 조회
 # v0.3: 표준 개념은 cmm.code_value 의 코드 그룹 OMOP_CONCEPT (code = concept_id). 상하위는 상위 코드 칸 → 재귀로 펼침
-CONCEPT_SQL = """SELECT c.code::bigint concept_id, c.code_nm concept_name, coalesce(c.display_nm, c.code_nm) concept_kor,
-       c.domain_cd domain_id, NULL::text vocabulary_id, c.match_terms[1] concept_code, c.unit_txt unit,
-       CASE WHEN c.is_group THEN '계열' ELSE '개별' END concept_class, coalesce(c.match_terms, '{}') source_codes,
-       coalesce(c.synonyms, '{}') synonyms, c.code_value_id, c.parent_code_value_id
-FROM cmm.code_value c JOIN cmm.code_set s ON s.code_set_id = c.code_set_id AND s.set_cd = 'OMOP_CONCEPT'"""
+CONCEPT_SQL = """SELECT c.cd::bigint concept_id, c.cd_nm concept_name, coalesce(c.indct_nm, c.cd_nm) concept_kor,
+       c.dmn_cd domain_id, NULL::text vocabulary_id, c.jgmt_word_list[1] concept_code, c.unit_nm unit,
+       CASE WHEN (c.bndl_yn = 'Y') THEN '계열' ELSE '개별' END concept_class, coalesce(c.jgmt_word_list, '{}') source_codes,
+       coalesce(c.synm_list, '{}') synonyms, c.cd_sn code_value_id, c.up_cd_sn parent_code_value_id
+FROM hdp.cd c JOIN hdp.cd_group s ON s.cd_group_sn = c.cd_group_sn AND s.cd_group_cd = 'OMOP_CONCEPT'"""
 
 
 def ancestors(conn):
     """(상위, 하위, 단계) 전체 — 자기 자신은 단계 0. v0.2 tb_concept_ancestor 와 같은 모양"""
     return conn.execute("""WITH RECURSIVE c AS (
-                             SELECT v.code_value_id id, v.parent_code_value_id pid, v.code::bigint cid FROM cmm.code_value v
-                             JOIN cmm.code_set s ON s.code_set_id = v.code_set_id AND s.set_cd = 'OMOP_CONCEPT'),
+                             SELECT v.cd_sn id, v.up_cd_sn pid, v.cd::bigint cid FROM hdp.cd v
+                             JOIN hdp.cd_group s ON s.cd_group_sn = v.cd_group_sn AND s.cd_group_cd = 'OMOP_CONCEPT'),
                            a AS (SELECT id, id did, cid a, cid d, 0 levels FROM c
                                  UNION ALL SELECT p.id, a.did, p.cid, a.d, a.levels + 1 FROM a JOIN c x ON x.id = a.id JOIN c p ON p.id = x.pid)
                            SELECT a ancestor_concept_id, d descendant_concept_id, levels FROM a""").fetchall()
@@ -47,7 +47,7 @@ def _child_cnt(anc):
 
 def concept_map(conn):
     cc = _child_cnt(ancestors(conn))
-    rows = conn.execute(CONCEPT_SQL + " WHERE c.domain_cd = ANY(%s)", (list(DOMAINS),)).fetchall()
+    rows = conn.execute(CONCEPT_SQL + " WHERE c.dmn_cd = ANY(%s)", (list(DOMAINS),)).fetchall()
     return {r["concept_id"]: {**r, "child_cnt": cc.get(r["concept_id"], 0)} for r in rows}
 
 

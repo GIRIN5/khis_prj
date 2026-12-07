@@ -157,13 +157,13 @@ def main():
     T.log(f"  → 이번 실행에 쓸 연결: {', '.join(sorted(alive))}")
     arts = json.loads((T.CACHE / "articles.json").read_text(encoding="utf-8"))
     db_ab = {r["k"]: (r["t"], r["ab"]) for r in conn.execute(
-        "SELECT source_key k, coalesce(title,'') t, coalesce(abstract_txt,'') ab FROM rsch.document WHERE source_cd='PUBMED'")}   # 12/4 v0.3 테이블
+        "SELECT src_idntf_no k, coalesce(ttl,'') t, coalesce(abst_cn,'') ab FROM hdp.ltrt WHERE src_cd='PUBMED'")}   # 12/4 v0.3 테이블
     # 데이터 설명: 검색식에 묶인 제공 전체(연도판은 하나로) + 메타데이터의 키워드·설명 + 검색식 규칙의 공식 이름·약어
     import re as _re
     doc = {}
     for d in S:
-        rs = conn.execute("""SELECT offering_cd, title, org_nm, description_txt, keywords FROM srch.search_doc WHERE offering_cd = ANY(%s)
-                             ORDER BY array_position(%s::text[], offering_cd)""", (d["offs"], d["offs"])).fetchall()
+        rs = conn.execute("""SELECT pvsn_cd offering_cd, ttl title, inst_nm org_nm, expln_cn description_txt, kywd_list keywords FROM hdp.srch_doc WHERE pvsn_cd = ANY(%s)
+                             ORDER BY array_position(%s::text[], pvsn_cd)""", (d["offs"], d["offs"])).fetchall()
         seen, lines = set(), []
         for r in rs:
             base = _re.sub(r"\s*\((?:\d{4}(?:~\d{4})?)\)\s*$", "", r["title"] or "").strip()

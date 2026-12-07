@@ -184,7 +184,7 @@ def ai_status(conn=Depends(_db)):
             out[mid] = G.model_status(conn, mid)
         except G.AIError as e:
             out[mid] = {"model_id": mid, "error": str(e)}
-    last = conn.execute("""SELECT is_ok ok, endpoint_cd endpoint_id, called_at created_at FROM ai.call_log WHERE model_cd IS NOT NULL
-                           ORDER BY call_id DESC LIMIT 1""").fetchone()
+    last = conn.execute("""SELECT (scs_yn = 'Y') ok, mdl_lnkg_cd endpoint_id, clot_dt created_at FROM hdp.clot_log WHERE task_mdl_cd IS NOT NULL
+                           ORDER BY clot_sn DESC LIMIT 1""").fetchone()
     out["last_call"] = last
     return out

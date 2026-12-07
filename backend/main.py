@@ -81,8 +81,8 @@ def _nightly_loop():
                 at = config.NIGHTLY_REFRESH_AT
                 if at and datetime.now().strftime("%H:%M") == at:
                     with psycopg.connect(config.portal_dsn(), row_factory=dict_row, autocommit=True) as c:
-                        done = c.execute("""SELECT 1 FROM srch.refresh_run WHERE trigger_txt='야간 배치'
-                                            AND started_at::date = current_date""").fetchone()
+                        done = c.execute("""SELECT 1 FROM hdp.srch_updt_hstry WHERE updt_rsn_cn='야간 배치'
+                                            AND bgng_dt::date = current_date""").fetchone()
                         if not done:
                             r = M.refresh_search(c, None, "야간 배치", "야간 배치")
                             print(f"[야간 배치] 검색 문서 갱신: {r['status_cd']} (통과 {r['pass_cnt']}, 실패 {r['fail_cases']})")
