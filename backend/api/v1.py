@@ -410,3 +410,4 @@ def ai_facts(conn, dataset_id, offering_id=None):
     if purpose:
         parts.append("구축 목적: " + re.sub(r"\s+", " ", purpose)[:200])
     return " | ".join(parts)
+

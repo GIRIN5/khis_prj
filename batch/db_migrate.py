@@ -78,9 +78,10 @@ def baseline(c):
 
 
 def make_baseline():
-    exe = shutil.which("pg_dump") or next((str(p) for p in Path("C:/Program Files/PostgreSQL").glob("*/bin/pg_dump.exe")), None)
+    from batch.db_dump import find_pg_dump   # 서버와 같은 버전의 pg_dump (12/7)
+    exe = find_pg_dump()
     if not exe:
-        print("pg_dump 를 찾을 수 없습니다 (PostgreSQL bin 폴더를 PATH 에 추가)"); return 1
+        return 1   # 이유는 find_pg_dump 가 출력
     out = DIR / "V0001__baseline.sql"
     if out.exists():
         print(f"{out.name} 가 이미 있습니다 — 기준선은 한 번만 만듭니다"); return 1
@@ -101,9 +102,10 @@ def make_baseline():
 def schema_dump():
     """지금 DB 구조(데이터 없음)를 파일로 — 새 마이그레이션을 다른 PC의 빈 DB에서 미리 시험할 때 (12/7)"""
     import datetime as dt
-    exe = shutil.which("pg_dump") or next((str(p) for p in sorted(Path("C:/Program Files/PostgreSQL").glob("*/bin/pg_dump.exe"), reverse=True)), None)
+    from batch.db_dump import find_pg_dump   # 서버와 같은 버전의 pg_dump (12/7)
+    exe = find_pg_dump()
     if not exe:
-        print("pg_dump 를 찾을 수 없습니다 (PostgreSQL bin 폴더를 PATH 에 추가)"); return 1
+        return 1   # 이유는 find_pg_dump 가 출력
     out = DIR.parent.parent / "data" / "db" / f"스키마_{dt.date.today():%y%m%d}.sql"
     env = {**os.environ, "PGPASSWORD": config.PGPASSWORD}
     args = [exe, "-h", config.PGHOST, "-p", str(config.PGPORT), "-U", config.PGUSER, "-d", config.PORTAL_DB,

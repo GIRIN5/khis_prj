@@ -27,12 +27,35 @@ from backend.core import config
 OUT = config.ROOT / "data" / "dump"
 
 
+def _ver(exe):
+    """pg_dump --version → (주, 부) 버전. 예: 'pg_dump (PostgreSQL) 17.12' → (17, 12)"""
+    try:
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True).stdout
+        m = re.search(r"(\d+)\.(\d+)", out)
+        return (int(m.group(1)), int(m.group(2))) if m else None
+    except OSError:
+        return None
+
+
 def find_pg_dump():
-    exe = shutil.which("pg_dump")
-    if exe:
-        return exe
-    found = sorted(Path("C:/Program Files/PostgreSQL").glob("*/bin/pg_dump.exe"), reverse=True)
-    return str(found[0]) if found else None
+    """접속할 DB 서버와 주 버전이 같은 pg_dump 를 고름 (12/7)
+    · 예전에는 PATH 의 pg_dump(18.4)를 먼저 써서, 17.12 서버의 컬럼 속성 버전(pg_attver)이 덤프에 섞임
+      → 17.10 서버에 복원할 때 'unrecognized parameter "pg_attver"' 로 실패
+    · 서버보다 부 버전이 낮은 pg_dump 면 경고만 함"""
+    import psycopg
+    with psycopg.connect(config.portal_dsn(), connect_timeout=5) as c:
+        num = int(c.execute("SHOW server_version_num").fetchone()[0])
+    srv = (num // 10000, num % 100)
+    cands = [shutil.which("pg_dump")] + [str(p) for p in Path("C:/Program Files/PostgreSQL").glob("*/bin/pg_dump.exe")]
+    for exe in dict.fromkeys(x for x in cands if x):
+        v = _ver(exe)
+        if v and v[0] == srv[0]:
+            if v[1] < srv[1]:
+                print(f"경고: pg_dump {v[0]}.{v[1]} 가 서버 {srv[0]}.{srv[1]} 보다 낮음 — 같은 버전으로 맞추는 것을 권장")
+            print(f"pg_dump: {exe} ({v[0]}.{v[1]}) · 서버 {srv[0]}.{srv[1]}")
+            return exe
+    print(f"서버({srv[0]}.{srv[1]})와 주 버전이 같은 pg_dump 가 없습니다 — PostgreSQL {srv[0]} 의 bin 폴더 확인")
+    return None
 
 
 UPLOAD_SCHEMAS = ["hdp"]   # batch.db_migrate.SCHEMAS 와 같게 (12/7 V0013: 스키마 하나로)
@@ -48,7 +71,6 @@ def main(argv):
         return 1
     exe = find_pg_dump()
     if not exe:
-        print("pg_dump 를 찾을 수 없습니다 (PostgreSQL bin 폴더를 PATH 에 추가)")
         return 1
     OUT.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%y%m%d_%H%M")
