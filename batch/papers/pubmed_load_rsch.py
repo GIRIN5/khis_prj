@@ -113,7 +113,7 @@ def main():
     k = conn.execute("""INSERT INTO hdp.ltrt_aut (ltrt_sn, aut_seq, whol_nm, aut_abbr_nm, orcid_no, ogdp_cn)
         SELECT d.ltrt_sn, a.seq, coalesce(nullif(trim(coalesce(a.fore_name,'') || ' ' || coalesce(a.last_name,'')), ''), a.collective),
                nullif(trim(coalesce(a.last_name,'') || ' ' || coalesce(a.initials,'')), ''), left(a.orcid, 19), a.affiliations[1]
-          FROM hdp.ltrt d JOIN pmd.pm_author a ON a.pmid = d.src_idntf_no AND coalesce(a.role, '저자') = '저자'
+          FROM hdp.ltrt d JOIN pmd.pmd_author a ON a.pmid = d.src_idntf_no AND coalesce(a.role, '저자') = '저자'
          WHERE d.src_cd = 'PUBMED' AND NOT EXISTS (SELECT 1 FROM hdp.ltrt_aut x WHERE x.ltrt_sn = d.ltrt_sn)
         ON CONFLICT DO NOTHING""").rowcount
     n["저자 행 추가 (pmd)"] += k

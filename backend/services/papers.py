@@ -17,7 +17,7 @@ _TR_CACHE = {}
 
 
 def has_pmd(conn):
-    return bool(conn.execute("SELECT to_regclass('pmd.pm_article') IS NOT NULL ok").fetchone()["ok"])
+    return bool(conn.execute("SELECT to_regclass('pmd.pmd_article') IS NOT NULL ok").fetchone()["ok"])
 
 
 def year_from(years=None):
@@ -46,16 +46,16 @@ def english_terms(conn, q):
 
 
 def _authors(conn, pmids):
-    """저자: 게시 대상 문서(rsch.document_author) 우선, 없으면 PubMed 원본(pmd.pm_author)"""
+    """저자: 게시 대상 문서(rsch.document_author) 우선, 없으면 PubMed 원본(pmd.pmd_author)"""
     out = {}
     for r in conn.execute("""SELECT p.src_idntf_no pmid, a.aut_seq author_no, a.whol_nm nm, a.ogdp_cn aff, a.inst_nm org, a.rscr_sn rid FROM hdp.ltrt p
                              JOIN hdp.ltrt_aut a USING (ltrt_sn) WHERE p.src_idntf_no = ANY(%s)
                              ORDER BY 1, 2""", (list(pmids),)).fetchall():
         out.setdefault(r["pmid"], []).append({"name": r["nm"], "aff": r["aff"], "org": r["org"], "rid": r["rid"]})   # rid: 연구자(이름 누르면 그 연구자 논문)
     rest = [x for x in pmids if x not in out and str(x).isdigit()]          # PubMed 원본은 PMID(숫자)만 — KCI 'ART…' 제외
-    if rest and has_pmd(conn) and conn.execute("SELECT to_regclass('pmd.pm_author') IS NOT NULL ok").fetchone()["ok"]:
+    if rest and has_pmd(conn) and conn.execute("SELECT to_regclass('pmd.pmd_author') IS NOT NULL ok").fetchone()["ok"]:
         for r in conn.execute("""SELECT pmid, seq, coalesce(fore_name||' '||last_name, collective) nm, affiliations[1] aff
-                                 FROM pmd.pm_author WHERE pmid = ANY(%s) AND coalesce(role,'저자')='저자' ORDER BY pmid, seq""",
+                                 FROM pmd.pmd_author WHERE pmid = ANY(%s) AND coalesce(role,'저자')='저자' ORDER BY pmid, seq""",
                               (rest,)).fetchall():
             out.setdefault(r["pmid"], []).append({"name": r["nm"], "aff": r["aff"]})
     kci = [x for x in pmids if x not in out and str(x).startswith("ART")]   # KCI 원본 저자 (게시 대상이 아닌 KCI 논문)
@@ -136,11 +136,11 @@ def _pubmed_search(conn, qe, y, lim):
     where = "WHERE a.pub_year >= %(y)s AND coalesce(a.retracted,false)=false"
     if qe.strip():
         where += " AND to_tsvector('simple', coalesce(a.title,'') || ' ' || coalesce(a.abstract,'')) @@ websearch_to_tsquery('simple', %(q)s)"
-    total = conn.execute(f"SELECT count(*) n FROM pmd.pm_article a {where}", p).fetchone()["n"]
+    total = conn.execute(f"SELECT count(*) n FROM pmd.pmd_article a {where}", p).fetchone()["n"]
     order = ("ts_rank(to_tsvector('simple', coalesce(a.title,'') || ' ' || coalesce(a.abstract,'')), websearch_to_tsquery('simple', %(q)s)) DESC,"
              if qe.strip() else "") + " a.pub_date DESC NULLS LAST"
     rows = conn.execute(f"""SELECT a.pmid, 'PUBMED' source, a.title, a.abstract, a.journal_iso journal, a.pub_year, a.pub_date, a.doi, a.pub_types
-                            FROM pmd.pm_article a {where} ORDER BY {order} LIMIT %(lim)s""", p).fetchall()
+                            FROM pmd.pmd_article a {where} ORDER BY {order} LIMIT %(lim)s""", p).fetchall()
     return total, rows
 
 
@@ -201,15 +201,15 @@ def detail(conn, pmid):
         a["datasets"] = _linked(conn, [pmid]).get(pmid, [])
         return a
     a = conn.execute("""SELECT pmid, 'PUBMED' source, title, abstract, journal, journal_iso, pub_year, pub_date, doi, pmcid, pub_types, languages, volume,
-                               issue, pages, coi, copyright FROM pmd.pm_article WHERE pmid=%s""", (pmid,)).fetchone()
+                               issue, pages, coi, copyright FROM pmd.pmd_article WHERE pmid=%s""", (pmid,)).fetchone()
     if not a:
         return None
     a["authors"] = conn.execute("""SELECT seq, coalesce(fore_name||' '||last_name, collective) name, affiliations, orcid, is_kr, equal_contrib
-                                   FROM pmd.pm_author WHERE pmid=%s AND coalesce(role,'저자')='저자' ORDER BY seq""", (pmid,)).fetchall()
+                                   FROM pmd.pmd_author WHERE pmid=%s AND coalesce(role,'저자')='저자' ORDER BY seq""", (pmid,)).fetchall()
     # MeSH: 주제어 + 세부 주제(qualifier) + 핵심 주제(major) — PubMed 화면처럼 가나다(ABC)순 (11/26)
-    a["mesh"] = conn.execute("""SELECT descriptor, coalesce(qualifiers, '{}') qualifiers, coalesce(major, false) major FROM pmd.pm_mesh
+    a["mesh"] = conn.execute("""SELECT descriptor, coalesce(qualifiers, '{}') qualifiers, coalesce(major, false) major FROM pmd.pmd_mesh
                                 WHERE pmid=%s AND mesh_type='주제어' ORDER BY lower(descriptor)""", (pmid,)).fetchall()
-    a["keywords"] = [r["keyword"] for r in conn.execute("SELECT keyword FROM pmd.pm_keyword WHERE pmid=%s ORDER BY seq", (pmid,))]
+    a["keywords"] = [r["keyword"] for r in conn.execute("SELECT keyword FROM pmd.pmd_keyword WHERE pmid=%s ORDER BY seq", (pmid,))]
     a["datasets"] = _linked(conn, [pmid]).get(pmid, [])
     return a
 
@@ -356,7 +356,7 @@ def _doc_id(conn, pmid):
     if not has_pmd(conn):
         return None
     a = conn.execute("""SELECT pmid, title, abstract, journal_iso, journal, pub_year, pub_date, doi, retracted, pub_types
-                        FROM pmd.pm_article WHERE pmid=%s""", (pmid,)).fetchone()
+                        FROM pmd.pmd_article WHERE pmid=%s""", (pmid,)).fetchone()
     if not a:
         return None
     if a["doi"]:      # 같은 DOI = 같은 문서 (11/17 #10)
@@ -368,11 +368,11 @@ def _doc_id(conn, pmid):
     did = conn.execute("""INSERT INTO hdp.ltrt (src_cd, src_idntf_no, doc_type_cd, ttl, abst_cn, ispl_nm, pblcn_yr, pblcn_ymd, doi_no,
                           pblsg_type_list, rcntt_yn, url_addr, aut_cnt)
                           VALUES ('PUBMED',%s,'논문',%s,%s,%s,(%s)::text,to_char((%s)::date, 'YYYYMMDD'),%s,%s,CASE (coalesce(%s,false))::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END,%s,
-                          (SELECT count(*) FROM pmd.pm_author WHERE pmid=%s AND coalesce(role,'저자')='저자')) RETURNING ltrt_sn document_id""",
+                          (SELECT count(*) FROM pmd.pmd_author WHERE pmid=%s AND coalesce(role,'저자')='저자')) RETURNING ltrt_sn document_id""",
                        (pmid, a["title"] or "(제목 없음)", a["abstract"], a["journal_iso"] or a["journal"], a["pub_year"], a["pub_date"],
                         a["doi"], a["pub_types"], a["retracted"], f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/", pmid)).fetchone()["document_id"]
     conn.execute("""INSERT INTO hdp.ltrt_aut (ltrt_sn, aut_seq, whol_nm, orcid_no, ogdp_cn)
-                    SELECT %s, seq, coalesce(fore_name||' '||last_name, collective), orcid, affiliations[1] FROM pmd.pm_author
+                    SELECT %s, seq, coalesce(fore_name||' '||last_name, collective), orcid, affiliations[1] FROM pmd.pmd_author
                     WHERE pmid=%s AND coalesce(role,'저자')='저자' ON CONFLICT DO NOTHING""", (did, pmid))
     return did
 
@@ -387,7 +387,7 @@ def find_candidates(conn, dataset_id):
         raise ValueError("PubMed DB(pmd 스키마)가 없습니다")
     added = 0
     for q in qs:
-        pm = [r["pmid"] for r in conn.execute("""SELECT a.pmid FROM pmd.pm_article a WHERE a.pub_year >= %(y)s AND coalesce(a.retracted,false)=false
+        pm = [r["pmid"] for r in conn.execute("""SELECT a.pmid FROM pmd.pmd_article a WHERE a.pub_year >= %(y)s AND coalesce(a.retracted,false)=false
                 AND to_tsvector('simple', coalesce(a.title,'') || ' ' || coalesce(a.abstract,'')) @@ websearch_to_tsquery('simple', %(q)s)""",
                                               {"y": year_from(q["yrs"]), "q": re.sub(r"\[[a-z:~0-9]+\]", "", q["query_txt"])}).fetchall()]
         for pmid in pm:

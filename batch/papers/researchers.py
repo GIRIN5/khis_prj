@@ -8,7 +8,7 @@
                     확인 목록의 '같은 사람 묶음' 번호를 사람 판정 규칙으로 넣기 → 그다음 --apply
 
 순서
-  0. 저자 채우기: PubMed 논문 중 저자 행이 없는 문서 → PubMed 원본(pmd.pm_author)에서 복사 (이름 · 약칭 · ORCID · 첫 소속)
+  0. 저자 채우기: PubMed 논문 중 저자 행이 없는 문서 → PubMed 원본(pmd.pmd_author)에서 복사 (이름 · 약칭 · ORCID · 첫 소속)
   1. 대상: 판정 '확인'인 (데이터셋, 논문) 연결이 하나라도 있는 논문의 저자. 연구단 · 컨소시엄 같은 단체 저자는 뺌
   2. 이름 표기(소문자 · 기호 제거, 국문은 띄어쓰기 제거)마다 따로 시작 (R-10)
   3. 근거가 있을 때만 같은 사람:
@@ -177,11 +177,11 @@ def main(apply=False, approved=False):
         q = lambda s, a=None: c.execute(s, a).fetchall()  # noqa: E731
         cond = "verdict_cd = '확인'" + (" AND aprv_cd = '승인'" if approved else "")
         # 0) 저자 채우기 (PubMed 원본)
-        if q("SELECT to_regclass('pmd.pm_author') IS NOT NULL ok")[0]["ok"]:
+        if q("SELECT to_regclass('pmd.pmd_author') IS NOT NULL ok")[0]["ok"]:
             k = c.execute(f"""INSERT INTO hdp.ltrt_aut (ltrt_sn, aut_seq, whol_nm, aut_abbr_nm, orcid_no, ogdp_cn)
                 SELECT d.ltrt_sn, a.seq, coalesce(nullif(trim(coalesce(a.fore_name,'') || ' ' || coalesce(a.last_name,'')), ''), a.collective),
                        nullif(trim(coalesce(a.last_name,'') || ' ' || coalesce(a.initials,'')), ''), left(a.orcid, 19), a.affiliations[1]
-                FROM hdp.ltrt d JOIN pmd.pm_author a ON a.pmid = d.src_idntf_no AND coalesce(a.role, '저자') = '저자'
+                FROM hdp.ltrt d JOIN pmd.pmd_author a ON a.pmid = d.src_idntf_no AND coalesce(a.role, '저자') = '저자'
                 WHERE d.src_cd = 'PUBMED' AND NOT EXISTS (SELECT 1 FROM hdp.ltrt_aut x WHERE x.ltrt_sn = d.ltrt_sn)
                   AND d.ltrt_sn IN (SELECT ltrt_sn document_id FROM hdp.datst_ltrt WHERE {cond})
                 ON CONFLICT DO NOTHING""").rowcount

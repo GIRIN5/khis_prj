@@ -267,31 +267,31 @@ def parse(art, raw_file):
     s = 0
     for au in a.findall("AuthorList/Author"):
         s += 1
-        out["pm_author"].append(_person(pmid, s, au, "저자"))
+        out["pmd_author"].append(_person(pmid, s, au, "저자"))
     for iv in mc.findall("InvestigatorList/Investigator"):
         s += 1
-        out["pm_author"].append(_person(pmid, s, iv, "연구단"))
+        out["pmd_author"].append(_person(pmid, s, iv, "연구단"))
 
     # MeSH + 보충 주제어: 같은 표, 구분 칸으로 나눔
     s = 0
     for h in mc.findall("MeshHeadingList/MeshHeading"):
         s += 1
         dn, qs = h.find("DescriptorName"), h.findall("QualifierName")
-        out["pm_mesh"].append({"pmid": pmid, "seq": s, "mesh_type": "주제어", "descriptor": dn.text,
+        out["pmd_mesh"].append({"pmid": pmid, "seq": s, "mesh_type": "주제어", "descriptor": dn.text,
                                "descriptor_ui": dn.get("UI"),
                                "major": dn.get("MajorTopicYN") == "Y" or any(q.get("MajorTopicYN") == "Y" for q in qs),
                                "qualifiers": [q.text for q in qs]})
     for sm in mc.findall("SupplMeshList/SupplMeshName"):
         s += 1
-        out["pm_mesh"].append({"pmid": pmid, "seq": s, "mesh_type": f"보충({sm.get('Type') or ''})",
+        out["pmd_mesh"].append({"pmid": pmid, "seq": s, "mesh_type": f"보충({sm.get('Type') or ''})",
                                "descriptor": sm.text, "descriptor_ui": sm.get("UI"), "major": False,
                                "qualifiers": []})
 
-    out["pm_keyword"] = [{"pmid": pmid, "seq": s, "keyword": _t(k), "major": k.get("MajorTopicYN") == "Y"}
+    out["pmd_keyword"] = [{"pmid": pmid, "seq": s, "keyword": _t(k), "major": k.get("MajorTopicYN") == "Y"}
                          for s, k in enumerate(mc.findall("KeywordList/Keyword"), 1) if _t(k)]
-    out["pm_grant"] = [{"pmid": pmid, "seq": s, "grant_id": g.findtext("GrantID"), "agency": g.findtext("Agency"),
+    out["pmd_grant"] = [{"pmid": pmid, "seq": s, "grant_id": g.findtext("GrantID"), "agency": g.findtext("Agency"),
                         "country": g.findtext("Country")} for s, g in enumerate(a.findall("GrantList/Grant"), 1)]
-    out["pm_chemical"] = [{"pmid": pmid, "seq": s, "substance": ch.findtext("NameOfSubstance"),
+    out["pmd_chemical"] = [{"pmid": pmid, "seq": s, "substance": ch.findtext("NameOfSubstance"),
                            "substance_ui": (ch.find("NameOfSubstance").get("UI") if ch.find("NameOfSubstance") is not None else None),
                            "registry_number": ch.findtext("RegistryNumber")}
                           for s, ch in enumerate(mc.findall("ChemicalList/Chemical"), 1)]
@@ -299,12 +299,12 @@ def parse(art, raw_file):
     for d in a.findall("DataBankList/DataBank"):
         for acc in d.findall("AccessionNumberList/AccessionNumber") or [None]:
             s += 1
-            out["pm_databank"].append({"pmid": pmid, "seq": s, "bank_name": d.findtext("DataBankName"),
+            out["pmd_databank"].append({"pmid": pmid, "seq": s, "bank_name": d.findtext("DataBankName"),
                                        "accession": acc.text if acc is not None else None})
-    out["pm_correction"] = [{"pmid": pmid, "seq": s, "ref_type": cc.get("RefType"), "ref_source": cc.findtext("RefSource"),
+    out["pmd_correction"] = [{"pmid": pmid, "seq": s, "ref_type": cc.get("RefType"), "ref_source": cc.findtext("RefSource"),
                              "ref_pmid": cc.findtext("PMID")}
                             for s, cc in enumerate(mc.findall("CommentsCorrectionsList/CommentsCorrections"), 1)]
-    out["pm_other_abstract"] = [{"pmid": pmid, "seq": s, "abs_type": oa.get("Type"), "language": oa.get("Language"),
+    out["pmd_other_abstract"] = [{"pmid": pmid, "seq": s, "abs_type": oa.get("Type"), "language": oa.get("Language"),
                                  "abstract": "\n".join(_t(x) for x in oa.findall("AbstractText") if _t(x)) or None,
                                  "copyright": oa.findtext("CopyrightInformation")}
                                 for s, oa in enumerate(mc.findall("OtherAbstract"), 1)]
@@ -313,15 +313,15 @@ def parse(art, raw_file):
         for r in pdata.iter("Reference"):
             s += 1
             rid = {e.get("IdType"): e.text for e in r.findall("ArticleIdList/ArticleId")}
-            out["pm_reference"].append({"pmid": pmid, "seq": s, "citation": _t(r.find("Citation")),
+            out["pmd_reference"].append({"pmid": pmid, "seq": s, "citation": _t(r.find("Citation")),
                                         "ref_pmid": rid.get("pubmed"), "ref_doi": rid.get("doi"),
                                         "ref_pmcid": rid.get("pmc")})
 
     pub_date = _date(ji.find("PubDate")) if ji is not None else None
     issn = j.find("ISSN") if j is not None else None
     pub_types = [x.text for x in a.findall("PublicationTypeList/PublicationType") if x.text]
-    retracted = "Retracted Publication" in pub_types or any(c["ref_type"] == "RetractionIn" for c in out["pm_correction"])
-    out["pm_article"] = [{
+    retracted = "Retracted Publication" in pub_types or any(c["ref_type"] == "RetractionIn" for c in out["pmd_correction"])
+    out["pmd_article"] = [{
         "pmid": pmid, "title": _t(a.find("ArticleTitle")), "abstract": "\n".join(x for x in abst if x) or None,
         "journal": j.findtext("Title") if j is not None else None,
         "journal_iso": j.findtext("ISOAbbreviation") if j is not None else None,
@@ -342,14 +342,14 @@ def parse(art, raw_file):
         "date_completed": _date(mc.find("DateCompleted")), "date_revised": _date(mc.find("DateRevised")),
         "citation_subsets": [x.text for x in mc.findall("CitationSubset") if x.text],
         "copyright": a.findtext("Abstract/CopyrightInformation"), "coi": _t(mc.find("CoiStatement")),
-        "retracted": retracted, "has_kr_author": any(p["is_kr"] for p in out["pm_author"] if p["role"] == "저자"),
+        "retracted": retracted, "has_kr_author": any(p["is_kr"] for p in out["pmd_author"] if p["role"] == "저자"),
         "raw_file": raw_file}]
     return out
 
 
 # 테이블 정의: 컬럼명 → 타입  (기존 표에는 없는 칸만 ALTER 로 추가되므로 이미 넣은 데이터도 유지됨)
 TABLES = {
-    "pm_article": {
+    "pmd_article": {
         "pmid": "VARCHAR(12) PRIMARY KEY", "title": "TEXT", "abstract": "TEXT", "journal": "TEXT", "journal_iso": "TEXT",
         "issn": "TEXT", "issn_type": "TEXT", "issn_linking": "TEXT", "nlm_id": "TEXT", "medline_ta": "TEXT",
         "journal_country": "TEXT", "volume": "TEXT", "issue": "TEXT", "pages": "TEXT", "start_page": "TEXT",
@@ -358,33 +358,33 @@ TABLES = {
         "entrez_date": "TEXT", "medline_date": "TEXT", "date_completed": "TEXT", "date_revised": "TEXT",
         "citation_subsets": "TEXT[]", "copyright": "TEXT", "coi": "TEXT", "retracted": "BOOLEAN",
         "has_kr_author": "BOOLEAN", "raw_file": "TEXT", "loaded_at": "TIMESTAMPTZ DEFAULT now()"},
-    "pm_author": {"pmid": "VARCHAR(12)", "seq": "INT", "role": "TEXT", "last_name": "TEXT", "fore_name": "TEXT",
+    "pmd_author": {"pmid": "VARCHAR(12)", "seq": "INT", "role": "TEXT", "last_name": "TEXT", "fore_name": "TEXT",
                   "initials": "TEXT", "collective": "TEXT", "affiliations": "TEXT[]", "is_kr": "BOOLEAN",
                   "orcid": "TEXT", "equal_contrib": "BOOLEAN"},
-    "pm_mesh": {"pmid": "VARCHAR(12)", "seq": "INT", "mesh_type": "TEXT", "descriptor": "TEXT", "descriptor_ui": "TEXT",
+    "pmd_mesh": {"pmid": "VARCHAR(12)", "seq": "INT", "mesh_type": "TEXT", "descriptor": "TEXT", "descriptor_ui": "TEXT",
                 "major": "BOOLEAN", "qualifiers": "TEXT[]"},
-    "pm_keyword": {"pmid": "VARCHAR(12)", "seq": "INT", "keyword": "TEXT", "major": "BOOLEAN"},
-    "pm_grant": {"pmid": "VARCHAR(12)", "seq": "INT", "grant_id": "TEXT", "agency": "TEXT", "country": "TEXT"},
-    "pm_reference": {"pmid": "VARCHAR(12)", "seq": "INT", "citation": "TEXT", "ref_pmid": "TEXT", "ref_doi": "TEXT",
+    "pmd_keyword": {"pmid": "VARCHAR(12)", "seq": "INT", "keyword": "TEXT", "major": "BOOLEAN"},
+    "pmd_grant": {"pmid": "VARCHAR(12)", "seq": "INT", "grant_id": "TEXT", "agency": "TEXT", "country": "TEXT"},
+    "pmd_reference": {"pmid": "VARCHAR(12)", "seq": "INT", "citation": "TEXT", "ref_pmid": "TEXT", "ref_doi": "TEXT",
                      "ref_pmcid": "TEXT"},
-    "pm_chemical": {"pmid": "VARCHAR(12)", "seq": "INT", "substance": "TEXT", "substance_ui": "TEXT",
+    "pmd_chemical": {"pmid": "VARCHAR(12)", "seq": "INT", "substance": "TEXT", "substance_ui": "TEXT",
                     "registry_number": "TEXT"},
-    "pm_databank": {"pmid": "VARCHAR(12)", "seq": "INT", "bank_name": "TEXT", "accession": "TEXT"},
-    "pm_correction": {"pmid": "VARCHAR(12)", "seq": "INT", "ref_type": "TEXT", "ref_source": "TEXT", "ref_pmid": "TEXT"},
-    "pm_other_abstract": {"pmid": "VARCHAR(12)", "seq": "INT", "abs_type": "TEXT", "language": "TEXT",
+    "pmd_databank": {"pmid": "VARCHAR(12)", "seq": "INT", "bank_name": "TEXT", "accession": "TEXT"},
+    "pmd_correction": {"pmid": "VARCHAR(12)", "seq": "INT", "ref_type": "TEXT", "ref_source": "TEXT", "ref_pmid": "TEXT"},
+    "pmd_other_abstract": {"pmid": "VARCHAR(12)", "seq": "INT", "abs_type": "TEXT", "language": "TEXT",
                           "abstract": "TEXT", "copyright": "TEXT"},
 }
-CHILD = [t for t in TABLES if t != "pm_article"]
-INDEXES = [("pm_article", "pub_year"), ("pm_article", "doi"), ("pm_article", "issn"), ("pm_article", "issn_linking"),
-           ("pm_mesh", "descriptor"), ("pm_reference", "ref_pmid"), ("pm_reference", "ref_doi"),
-           ("pm_chemical", "substance"), ("pm_databank", "accession")]
+CHILD = [t for t in TABLES if t != "pmd_article"]
+INDEXES = [("pmd_article", "pub_year"), ("pmd_article", "doi"), ("pmd_article", "issn"), ("pmd_article", "issn_linking"),
+           ("pmd_mesh", "descriptor"), ("pmd_reference", "ref_pmid"), ("pmd_reference", "ref_doi"),
+           ("pmd_chemical", "substance"), ("pmd_databank", "accession")]
 
 
 def ddl():
     out = [f"CREATE SCHEMA IF NOT EXISTS {SCHEMA};"]
     for t, cols in TABLES.items():
         body = ", ".join(f"{c} {ty}" for c, ty in cols.items())
-        pk = "" if t == "pm_article" else ", PRIMARY KEY (pmid, seq)"
+        pk = "" if t == "pmd_article" else ", PRIMARY KEY (pmid, seq)"
         out.append(f"CREATE TABLE IF NOT EXISTS {SCHEMA}.{t} ({body}{pk});")
         for c, ty in cols.items():
             if "PRIMARY KEY" not in ty:
@@ -402,8 +402,8 @@ def cmd_load(a, files=None):
         return
     t0 = time.time()
     n_art = 0
-    acols = [c for c in TABLES["pm_article"] if c != "loaded_at"]
-    upsert = (f"INSERT INTO {SCHEMA}.pm_article ({','.join(acols)}) VALUES ({','.join(['%s'] * len(acols))}) "
+    acols = [c for c in TABLES["pmd_article"] if c != "loaded_at"]
+    upsert = (f"INSERT INTO {SCHEMA}.pmd_article ({','.join(acols)}) VALUES ({','.join(['%s'] * len(acols))}) "
               f"ON CONFLICT (pmid) DO UPDATE SET " + ", ".join(f"{c}=EXCLUDED.{c}" for c in acols if c != "pmid")
               + ", loaded_at=now()")
     with psycopg.connect(config.portal_dsn()) as conn:
@@ -418,11 +418,11 @@ def cmd_load(a, files=None):
                         for t, rs in parse(el, rel).items():
                             rows[t] += rs
                         el.clear()
-            pmids = [r["pmid"] for r in rows["pm_article"]]
+            pmids = [r["pmid"] for r in rows["pmd_article"]]
             with conn.cursor() as cur:
                 for t in CHILD:
                     cur.execute(f"DELETE FROM {SCHEMA}.{t} WHERE pmid = ANY(%s)", (pmids,))
-                cur.executemany(upsert, [tuple(r[c] for c in acols) for r in rows["pm_article"]])
+                cur.executemany(upsert, [tuple(r[c] for c in acols) for r in rows["pmd_article"]])
                 for t in CHILD:
                     if not rows[t]:
                         continue
@@ -446,7 +446,7 @@ def missing_in_pmd(conn, ids):
     ids = sorted({str(x) for x in ids if str(x).isdigit()})
     if not ids:
         return []
-    have = {r[0] for r in conn.cursor(row_factory=tuple_row).execute(f"SELECT pmid FROM {SCHEMA}.pm_article WHERE pmid = ANY(%s)", (ids,))}
+    have = {r[0] for r in conn.cursor(row_factory=tuple_row).execute(f"SELECT pmid FROM {SCHEMA}.pmd_article WHERE pmid = ANY(%s)", (ids,))}
     return [x for x in ids if x not in have]
 
 
@@ -484,8 +484,8 @@ def articles_from_pmd(conn, ids):
     # 호출 쪽 연결이 dict_row 여도 순서로 읽도록 tuple_row 커서 사용
     rows = conn.cursor(row_factory=tuple_row).execute(f"""
         SELECT a.pmid, a.title, a.abstract, coalesce(a.journal_iso, a.journal) journal, a.pub_year, a.doi, a.pub_date,
-               (SELECT string_agg(DISTINCT x, ' | ') FROM {SCHEMA}.pm_author u, unnest(u.affiliations) x WHERE u.pmid = a.pmid) affs
-          FROM {SCHEMA}.pm_article a WHERE a.pmid = ANY(%s)""", (sorted({str(x) for x in ids}),)).fetchall()
+               (SELECT string_agg(DISTINCT x, ' | ') FROM {SCHEMA}.pmd_author u, unnest(u.affiliations) x WHERE u.pmid = a.pmid) affs
+          FROM {SCHEMA}.pmd_article a WHERE a.pmid = ANY(%s)""", (sorted({str(x) for x in ids}),)).fetchall()
     return {r[0]: {"pmid": r[0], "title": r[1] or "", "abstract": r[2] or "", "journal": r[3] or "", "year": str(r[4] or ""),
                    "doi": r[5] or "", "pub_date": r[6], "affiliations": (r[7] or "")[:4000]} for r in rows}
 
@@ -503,7 +503,7 @@ def cmd_fill(a):
         ids = [r[0] for r in conn.execute(f"""
             SELECT DISTINCT d.src_idntf_no source_key FROM hdp.ltrt d
              WHERE d.src_cd = 'PUBMED' AND d.src_idntf_no ~ '^[0-9]+$'
-               AND NOT EXISTS (SELECT 1 FROM {SCHEMA}.pm_article a WHERE a.pmid = d.src_idntf_no)""").fetchall()]
+               AND NOT EXISTS (SELECT 1 FROM {SCHEMA}.pmd_article a WHERE a.pmid = d.src_idntf_no)""").fetchall()]
     print(f"pmd 에 없는 PubMed 논문 {len(ids):,}건")
     if not ids or a.dry:
         return
@@ -527,8 +527,8 @@ def cmd_report(a):
     print("\n■ DB (pmd 스키마)")
     with psycopg.connect(config.portal_dsn()) as conn:
         q = lambda s: conn.execute(s).fetchone()  # noqa: E731
-        n = q(f"SELECT count(*) FROM {SCHEMA}.pm_article")[0]
-        for t in ["pm_article"] + CHILD:
+        n = q(f"SELECT count(*) FROM {SCHEMA}.pmd_article")[0]
+        for t in ["pmd_article"] + CHILD:
             cnt, size = q(f"SELECT count(*), pg_size_pretty(pg_total_relation_size('{SCHEMA}.{t}')) FROM {SCHEMA}.{t}")
             print(f"  {t:<17} {cnt:>11,}행  {size}")
         if not n:
@@ -536,27 +536,27 @@ def cmd_report(a):
         print("\n■ 항목 채움률")
         for label, cond in [("초록 있음", "abstract IS NOT NULL"), ("DOI 있음", "doi IS NOT NULL"),
                             ("PMC 무료 본문 있음", "pmcid IS NOT NULL"),
-                            ("MeSH 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pm_mesh)"),
-                            ("키워드 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pm_keyword)"),
-                            ("연구비 정보 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pm_grant)"),
+                            ("MeSH 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pmd_mesh)"),
+                            ("키워드 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pmd_keyword)"),
+                            ("연구비 정보 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pmd_grant)"),
                             ("한국 소속 저자 확인됨", "has_kr_author"),
-                            ("제1저자가 한국 소속", f"pmid IN (SELECT pmid FROM {SCHEMA}.pm_author WHERE seq=1 AND role='저자' AND is_kr)"),
+                            ("제1저자가 한국 소속", f"pmid IN (SELECT pmid FROM {SCHEMA}.pmd_author WHERE seq=1 AND role='저자' AND is_kr)"),
                             ("영어 외 언어 포함", "NOT ('eng' = ALL(languages))"),
                             ("학술지 ISSN 있음", "coalesce(issn, issn_linking) IS NOT NULL"),
-                            ("ORCID 저자 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pm_author WHERE orcid IS NOT NULL)"),
-                            ("화학물질·약물 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pm_chemical)"),
-                            ("임상시험 등록번호 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pm_databank)"),
-                            ("참고문헌 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pm_reference)"),
-                            ("다른 언어 초록 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pm_other_abstract)"),
+                            ("ORCID 저자 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pmd_author WHERE orcid IS NOT NULL)"),
+                            ("화학물질·약물 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pmd_chemical)"),
+                            ("임상시험 등록번호 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pmd_databank)"),
+                            ("참고문헌 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pmd_reference)"),
+                            ("다른 언어 초록 있음", f"pmid IN (SELECT pmid FROM {SCHEMA}.pmd_other_abstract)"),
                             ("초록 저작권 문구 있음", "copyright IS NOT NULL"),
                             ("철회 논문", "retracted")]:
-            c = q(f"SELECT count(*) FROM {SCHEMA}.pm_article WHERE {cond}")[0]
+            c = q(f"SELECT count(*) FROM {SCHEMA}.pmd_article WHERE {cond}")[0]
             print(f"  {label:<18} {c:>9,}건  {c / n * 100:5.1f}%")
         print("\n■ 발행연도별")
-        for y, c in conn.execute(f"SELECT pub_year, count(*) FROM {SCHEMA}.pm_article GROUP BY 1 ORDER BY 1"):
+        for y, c in conn.execute(f"SELECT pub_year, count(*) FROM {SCHEMA}.pmd_article GROUP BY 1 ORDER BY 1"):
             print(f"  {y}  {c:>8,}")
         print("\n■ 연구비 지원기관 상위 10")
-        for ag, c in conn.execute(f"SELECT agency, count(DISTINCT pmid) FROM {SCHEMA}.pm_grant "
+        for ag, c in conn.execute(f"SELECT agency, count(DISTINCT pmid) FROM {SCHEMA}.pmd_grant "
                                   f"GROUP BY 1 ORDER BY 2 DESC LIMIT 10"):
             print(f"  {c:>7,}  {ag}")
 

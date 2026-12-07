@@ -47,7 +47,7 @@ FROM dataset_paper p JOIN dataset d USING (dataset_id) GROUP BY 1, 2, 3 ORDER BY
 
 -- 8) 공개 중인 논문 (확인 + 승인 = 데이터셋 상세에 보이는 것)
 SELECT d.dataset_code, p.pmid, a.title, a.pub_year, p.reason
-FROM dataset_paper p JOIN dataset d USING (dataset_id) JOIN pmd.pm_article a USING (pmid)
+FROM dataset_paper p JOIN dataset d USING (dataset_id) JOIN pmd.pmd_article a USING (pmid)
 WHERE p.verdict = '확인' AND p.approval = '승인' ORDER BY d.dataset_code, a.pub_year DESC;
 
 -- 9) 표준 항목(속성) 정의 + 사용 버전 수

@@ -36,7 +36,7 @@ def stats(conn=Depends(_db)):
                                   JOIN hdp.datst d ON d.now_ver_sn=t.datst_ver_sn) elements,
                                (SELECT count(*) FROM hdp.v_rls_ltrt) linked_papers,
                                (SELECT count(*) FROM hdp.utztn_aply WHERE stts_cd <> '작성중') applications""").fetchone()
-    r["papers"] = conn.execute(f"SELECT count(*) n FROM pmd.pm_article WHERE pub_year >= {P.year_from()}").fetchone()["n"] \
+    r["papers"] = conn.execute(f"SELECT count(*) n FROM pmd.pmd_article WHERE pub_year >= {P.year_from()}").fetchone()["n"] \
         if P.has_pmd(conn) else conn.execute("SELECT count(*) n FROM hdp.ltrt WHERE doc_type_cd='논문'").fetchone()["n"]
     r["paper_years"] = P.YEARS
     r["researchers"] = conn.execute("SELECT count(*) n FROM hdp.rscr").fetchone()["n"] \
