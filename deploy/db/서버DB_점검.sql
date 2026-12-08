@@ -31,5 +31,5 @@ SELECT n.nspname AS sch,
  WHERE n.nspname = 'hdp'
  GROUP BY n.oid, n.nspname ORDER BY 1;
 
--- [4] 올린 뒤: 적용 기록 — 마지막 줄이 V0013 이어야 함
+-- [4] 올린 뒤: 적용 기록 — 마지막 줄이 내 PC 와 같아야 함 (12/8 기준 V0016)
 SELECT file_nm FROM public.schema_migration ORDER BY 1;

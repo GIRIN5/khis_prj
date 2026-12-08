@@ -16,11 +16,11 @@ def main():
         print("       PostgreSQL 이 켜져 있는지, .env 의 PGHOST/PGPORT/PGUSER/PGPASSWORD 를 확인하세요.")
         return 1
     with conn:
-        ok = conn.execute("SELECT to_regclass('hdp.pvsn') IS NOT NULL AND to_regclass('hdp.srch_doc') IS NOT NULL").fetchone()[0]
+        ok = conn.execute("SELECT to_regclass('hdp.mtdt_pvsn') IS NOT NULL AND to_regclass('hdp.srch_doc') IS NOT NULL").fetchone()[0]
         if not ok:
             print("[점검] DB 구조가 없습니다. 빈 DB라면: python -m batch.db_migrate up")
             return 1
-        n = conn.execute("SELECT count(*) FROM hdp.pvsn WHERE stts_cd='게시'").fetchone()[0]
+        n = conn.execute("SELECT count(*) FROM hdp.mtdt_pvsn WHERE stts_cd='게시'").fetchone()[0]
         ext = {r[0] for r in conn.execute("SELECT nspname FROM pg_namespace WHERE nspname IN ('pmd','kci')")}
     print(f"[점검] DB 정상 — 게시 데이터 {n}건")
     print("[점검] 논문 DB: " + (" · ".join(sorted(ext)) or "없음 (batch.papers 로 적재)"))

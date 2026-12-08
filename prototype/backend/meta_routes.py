@@ -32,15 +32,15 @@ def stats(conn=Depends(_db)):
     r = conn.execute("""SELECT (SELECT count(*) FROM hdp.srch_doc) offerings,
                                (SELECT count(DISTINCT datst_sn) FROM hdp.srch_doc) datasets,
                                (SELECT count(DISTINCT inst_sn) FROM hdp.srch_doc) orgs,
-                               (SELECT count(*) FROM hdp.datst_artcl e JOIN hdp.datst_tbl t USING (datst_tbl_sn)
-                                  JOIN hdp.datst d ON d.now_ver_sn=t.datst_ver_sn) elements,
-                               (SELECT count(*) FROM hdp.v_rls_ltrt) linked_papers,
-                               (SELECT count(*) FROM hdp.utztn_aply WHERE stts_cd <> '작성중') applications""").fetchone()
+                               (SELECT count(*) FROM hdp.mtdt_datst_artcl e JOIN hdp.mtdt_datst_tbl t USING (datst_tbl_sn)
+                                  JOIN hdp.mtdt_datst d ON d.now_ver_sn=t.datst_ver_sn) elements,
+                               (SELECT count(*) FROM hdp.v_rsch_rls_ltrt) linked_papers,
+                               (SELECT count(*) FROM hdp.aply_utztn_aply WHERE stts_cd <> '작성중') applications""").fetchone()
     r["papers"] = conn.execute(f"SELECT count(*) n FROM pmd.pmd_article WHERE pub_year >= {P.year_from()}").fetchone()["n"] \
-        if P.has_pmd(conn) else conn.execute("SELECT count(*) n FROM hdp.ltrt WHERE doc_type_cd='논문'").fetchone()["n"]
+        if P.has_pmd(conn) else conn.execute("SELECT count(*) n FROM hdp.rsch_ltrt WHERE doc_type_cd='논문'").fetchone()["n"]
     r["paper_years"] = P.YEARS
-    r["researchers"] = conn.execute("SELECT count(*) n FROM hdp.rscr").fetchone()["n"] \
-        if conn.execute("SELECT to_regclass('hdp.rscr') IS NOT NULL ok").fetchone()["ok"] else 0
+    r["researchers"] = conn.execute("SELECT count(*) n FROM hdp.rsch_rscr").fetchone()["n"] \
+        if conn.execute("SELECT to_regclass('hdp.rsch_rscr') IS NOT NULL ok").fetchone()["ok"] else 0
     return r
 
 
@@ -57,7 +57,7 @@ def datasets(q: str = "", category: str = "", topic: str = "", org: str = "", ac
 
 @router.get("/datasets/{dataset_id}")
 def dataset_detail(dataset_id: int, version_id: int | None = None, offering_id: int | None = None, conn=Depends(_db)):
-    d = conn.execute("SELECT datst_sn dataset_id, datst_cd dataset_cd, up_datst_sn parent_dataset_id, datst_knd_cd dataset_kind_cd, datst_se_cd category_cd, datst_type_cd dataset_type_cd, oper_stts_cd lifecycle_cd, now_ver_sn current_version_id, sou_lnkg_nm lv3_source_ref, reg_dt created_at, rgtr_id created_by FROM hdp.datst WHERE datst_sn=%s", (dataset_id,)).fetchone()
+    d = conn.execute("SELECT datst_sn dataset_id, datst_cd dataset_cd, up_datst_sn parent_dataset_id, datst_knd_cd dataset_kind_cd, datst_se_cd category_cd, datst_type_cd dataset_type_cd, oper_stts_cd lifecycle_cd, now_ver_sn current_version_id, sou_lnkg_nm lv3_source_ref, reg_dt created_at, rgtr_id created_by FROM hdp.mtdt_datst WHERE datst_sn=%s", (dataset_id,)).fetchone()
     if not d or not d["current_version_id"]:
         raise HTTPException(404, "데이터셋을 찾을 수 없습니다")
     vid = version_id or d["current_version_id"]
@@ -73,14 +73,14 @@ def dataset_detail(dataset_id: int, version_id: int | None = None, offering_id: 
                                 FROM hdp.srch_doc WHERE datst_sn=%s""", (dataset_id,)).fetchone()
     v["versions"] = conn.execute("""SELECT datst_ver_sn dataset_version_id, ver_seq version_seq, stts_cd status, aplcn_bgng_dt valid_from,
                                     aplcn_end_dt valid_to, chg_cn change_note, coalesce(mdfcn_dt, reg_dt) updated_at
-                                    FROM hdp.datst_ver WHERE datst_sn=%s AND stts_cd IN ('적용','종료')
+                                    FROM hdp.mtdt_datst_ver WHERE datst_sn=%s AND stts_cd IN ('적용','종료')
                                     ORDER BY ver_seq DESC""", (dataset_id,)).fetchall()
     v["papers"] = P.dataset_papers(conn, dataset_id, limit=10)     # 나머지는 /datasets/{id}/papers 로 나눠 받음 (전체를 한 번에 주면 수 MB)
     v["paper_counts"] = P.dataset_paper_counts(conn, dataset_id)
     v["researchers"] = P.dataset_researchers(conn, dataset_id)
     v["related"] = conn.execute("""SELECT DISTINCT ON (s.datst_sn) s.datst_sn dataset_id, s.pvsn_sn offering_id, s.ttl title, s.inst_nm org_name, s.datst_se_cd category,
                                           (s.clct_bgng_yr)::int temporal_start, (s.clct_end_yr)::int temporal_end, s.thss_cnt paper_cnt
-                                   FROM hdp.srch_doc s JOIN hdp.datst x ON x.datst_sn = s.datst_sn
+                                   FROM hdp.srch_doc s JOIN hdp.mtdt_datst x ON x.datst_sn = s.datst_sn
                                    WHERE s.inst_sn = (SELECT inst_sn org_id FROM hdp.srch_doc WHERE datst_sn=%s LIMIT 1)
                                      AND s.datst_sn <> %s AND x.up_datst_sn IS NULL AND x.datst_sn IS DISTINCT FROM %s
                                    ORDER BY s.datst_sn""", (dataset_id, dataset_id, d["parent_dataset_id"])).fetchall()
@@ -110,12 +110,12 @@ def elements(q: str, limit: int = 200, conn=Depends(_db)):
                                   t.tbl_korn_nm table_name_ko, e.col_nm column_name, e.col_korn_nm column_name_ko, e.expln_cn description,
                                   e.data_frm_nm data_type, CASE WHEN (e.pvsn_yn = 'Y') = FALSE THEN '제공불가' ELSE '제공' END provide_yn,
                                   cs.cd_group_nm code_set_name, cs.cd_group_sn code_set_id, cs.src_nm system_name
-                           FROM hdp.datst_artcl e JOIN hdp.datst_tbl t USING (datst_tbl_sn)
-                           JOIN hdp.datst d ON d.now_ver_sn=t.datst_ver_sn
-                           JOIN hdp.datst_ver v ON v.datst_ver_sn=d.now_ver_sn
+                           FROM hdp.mtdt_datst_artcl e JOIN hdp.mtdt_datst_tbl t USING (datst_tbl_sn)
+                           JOIN hdp.mtdt_datst d ON d.now_ver_sn=t.datst_ver_sn
+                           JOIN hdp.mtdt_datst_ver v ON v.datst_ver_sn=d.now_ver_sn
                            LEFT JOIN LATERAL (SELECT ttl title FROM hdp.srch_doc x WHERE x.datst_sn=d.datst_sn ORDER BY pvsn_sn LIMIT 1) s ON TRUE
-                           LEFT JOIN hdp.inst o ON o.inst_sn=v.pvsn_inst_sn
-                           LEFT JOIN hdp.cd_group cs ON cs.cd_group_sn=e.cd_group_sn
+                           LEFT JOIN hdp.com_inst o ON o.inst_sn=v.pvsn_inst_sn
+                           LEFT JOIN hdp.com_cd_group cs ON cs.cd_group_sn=e.cd_group_sn
                            WHERE e.col_korn_nm ILIKE %(l)s OR e.col_nm ILIKE %(l)s OR e.expln_cn ILIKE %(l)s
                               OR t.tbl_korn_nm ILIKE %(l)s
                            ORDER BY d.datst_sn, t.tbl_seq, e.artcl_seq LIMIT %(n)s""", {"l": like, "n": limit}).fetchall()
@@ -136,23 +136,23 @@ def _hold_response(conn, e, note=None):
 ADMIN_DS_SQL = """
     SELECT d.datst_sn dataset_id, d.datst_cd dataset_code, d.datst_se_cd category, d.datst_type_cd dataset_type, d.datst_knd_cd dataset_kind,
            d.up_datst_sn parent_dataset_id, d.oper_stts_cd lifecycle, d.now_ver_sn current_version_id,
-           coalesce(s.title, (SELECT m.vl_cn value_txt FROM hdp.mtdt_vl m JOIN hdp.atrb a USING (atrb_sn)
-                              WHERE m.datst_ver_sn = coalesce(d.now_ver_sn, (SELECT max(datst_ver_sn) FROM hdp.datst_ver x
+           coalesce(s.title, (SELECT m.vl_cn value_txt FROM hdp.mtdt_vl m JOIN hdp.mtdt_atrb a USING (atrb_sn)
+                              WHERE m.datst_ver_sn = coalesce(d.now_ver_sn, (SELECT max(datst_ver_sn) FROM hdp.mtdt_datst_ver x
                                                                                           WHERE x.datst_sn=d.datst_sn))
                                 AND a.atrb_cd='DS_TITLE' AND m.vl_cn IS NOT NULL ORDER BY m.pvsn_sn NULLS FIRST LIMIT 1)) title,
            o.inst_nm org_name,
-           (SELECT string_agg(DISTINCT x.aply_mth_cd, ',') FROM hdp.pvsn x WHERE x.datst_sn=d.datst_sn) access_cds,
+           (SELECT string_agg(DISTINCT x.aply_mth_cd, ',') FROM hdp.mtdt_pvsn x WHERE x.datst_sn=d.datst_sn) access_cds,
            (SELECT json_agg(json_build_object('id', x.pvsn_sn, 'cd', x.pvsn_cd, 'channel', xc.cnter_cd, 'status', x.stts_cd)
-                   ORDER BY x.pvsn_sn) FROM hdp.pvsn x JOIN hdp.ctlg xc USING (ctlg_sn) WHERE x.datst_sn=d.datst_sn) offerings,
+                   ORDER BY x.pvsn_sn) FROM hdp.mtdt_pvsn x JOIN hdp.mtdt_ctlg xc USING (ctlg_sn) WHERE x.datst_sn=d.datst_sn) offerings,
            (SELECT json_agg(json_build_object('id', v.datst_ver_sn, 'seq', v.ver_seq, 'status', v.stts_cd,
                    'updated_at', coalesce(v.mdfcn_dt, v.reg_dt), 'sensitive', jsonb_array_length(coalesce(v.prvc_insp_cn->'items','[]'::jsonb)))
-                   ORDER BY v.ver_seq DESC) FROM hdp.datst_ver v WHERE v.datst_sn=d.datst_sn) versions,
-           (SELECT count(*) FROM hdp.datst_ltrt p WHERE p.datst_sn=d.datst_sn AND p.jgmt_cd='확인' AND p.aprv_cd IS NULL) papers_wait
-    FROM hdp.datst d
+                   ORDER BY v.ver_seq DESC) FROM hdp.mtdt_datst_ver v WHERE v.datst_sn=d.datst_sn) versions,
+           (SELECT count(*) FROM hdp.rsch_datst_ltrt p WHERE p.datst_sn=d.datst_sn AND p.jgmt_cd='확인' AND p.aprv_cd IS NULL) papers_wait
+    FROM hdp.mtdt_datst d
     LEFT JOIN LATERAL (SELECT ttl title FROM hdp.srch_doc x WHERE x.datst_sn=d.datst_sn ORDER BY (x.pvsn_cd = d.datst_cd) DESC LIMIT 1) s ON TRUE
-    LEFT JOIN hdp.datst_ver cv ON cv.datst_ver_sn=coalesce(d.now_ver_sn,
-                                         (SELECT max(datst_ver_sn) FROM hdp.datst_ver x WHERE x.datst_sn=d.datst_sn))
-    LEFT JOIN hdp.inst o ON o.inst_sn=cv.pvsn_inst_sn
+    LEFT JOIN hdp.mtdt_datst_ver cv ON cv.datst_ver_sn=coalesce(d.now_ver_sn,
+                                         (SELECT max(datst_ver_sn) FROM hdp.mtdt_datst_ver x WHERE x.datst_sn=d.datst_sn))
+    LEFT JOIN hdp.com_inst o ON o.inst_sn=cv.pvsn_inst_sn
     ORDER BY d.datst_sn"""
 
 
@@ -176,12 +176,12 @@ def queue(conn=Depends(_db)):
         "versions": conn.execute("""SELECT v.datst_ver_sn dataset_version_id, v.datst_sn dataset_id, v.ver_seq version_seq, v.stts_cd status,
                                            coalesce(s.title, d.datst_cd) title, coalesce(v.mdfcn_dt, v.reg_dt) updated_at,
                                            v.mdfr_id updated_by, d.datst_cd dataset_code, jsonb_array_length(coalesce(v.prvc_insp_cn->'items','[]'::jsonb)) sensitive
-                                    FROM hdp.datst_ver v JOIN hdp.datst d USING (datst_sn)
+                                    FROM hdp.mtdt_datst_ver v JOIN hdp.mtdt_datst d USING (datst_sn)
                                     LEFT JOIN LATERAL (SELECT ttl title FROM hdp.srch_doc x WHERE x.datst_sn=d.datst_sn LIMIT 1) s ON TRUE
                                     WHERE v.stts_cd IN ('작성','검증','승인','반려') ORDER BY coalesce(v.mdfcn_dt, v.reg_dt) DESC""").fetchall(),
         "papers": conn.execute("""SELECT p.datst_sn dataset_id, coalesce(s.title, d.datst_cd) title, count(*) FILTER (WHERE p.jgmt_cd='미검수') unreviewed,
                                          count(*) FILTER (WHERE p.jgmt_cd='확인' AND p.aprv_cd IS NULL) waiting
-                                  FROM hdp.datst_ltrt p JOIN hdp.datst d USING (datst_sn)
+                                  FROM hdp.rsch_datst_ltrt p JOIN hdp.mtdt_datst d USING (datst_sn)
                                   LEFT JOIN LATERAL (SELECT ttl title FROM hdp.srch_doc x WHERE x.datst_sn=d.datst_sn LIMIT 1) s ON TRUE
                                   GROUP BY 1,2 HAVING count(*) FILTER (WHERE p.jgmt_cd='미검수' OR (p.jgmt_cd='확인' AND p.aprv_cd IS NULL)) > 0
                                   ORDER BY waiting DESC""").fetchall(),
@@ -191,10 +191,10 @@ def queue(conn=Depends(_db)):
 
 @admin.get("/options")
 def options(conn=Depends(_db)):
-    return {"catalogs": conn.execute("SELECT ctlg_sn catalog_id, ctlg_cd catalog_code, ttl title, cnter_cd channel_cd FROM hdp.ctlg ORDER BY ctlg_sn").fetchall(),
-            "orgs": conn.execute("SELECT inst_sn org_id, inst_nm org_name, inst_type_cd org_type FROM hdp.inst ORDER BY inst_nm").fetchall(),
+    return {"catalogs": conn.execute("SELECT ctlg_sn catalog_id, ctlg_cd catalog_code, ttl title, cnter_cd channel_cd FROM hdp.mtdt_ctlg ORDER BY ctlg_sn").fetchall(),
+            "orgs": conn.execute("SELECT inst_sn org_id, inst_nm org_name, inst_type_cd org_type FROM hdp.com_inst ORDER BY inst_nm").fetchall(),
             "categories": ["공공", "임상", "R&D"], "access_types": ["포털신청", "링크연결"], "provider_types": ["결합", "단독", "공통"],
-            "docs": conn.execute("""SELECT sou_doc_sn doc_id, file_nm file_name, doc_knd_cd doc_type, (doc_yr)::int doc_year FROM hdp.sou_doc
+            "docs": conn.execute("""SELECT sou_doc_sn doc_id, file_nm file_name, doc_knd_cd doc_type, (doc_yr)::int doc_year FROM hdp.mtdt_sou_doc
                                     ORDER BY sou_doc_sn DESC LIMIT 300""").fetchall()}
 
 
@@ -202,7 +202,7 @@ def options(conn=Depends(_db)):
 def create_dataset(b: dict = Body(...), conn=Depends(_db)):
     """새 데이터셋 + 제공 1건 (+ 1번 버전 '작성' 상태)"""
     if b.get("provider_org_id"):            # 등록 화면 기관 칸: 기존 기관을 골랐으면 그 이름으로
-        r = conn.execute("SELECT inst_nm org_nm FROM hdp.inst WHERE inst_sn=%s AND (use_yn = 'Y')", (b["provider_org_id"],)).fetchone()
+        r = conn.execute("SELECT inst_nm org_nm FROM hdp.com_inst WHERE inst_sn=%s AND (use_yn = 'Y')", (b["provider_org_id"],)).fetchone()
         if not r:
             raise HTTPException(422, "고른 기관을 찾을 수 없습니다")
         b["provider"] = r["org_nm"]
@@ -212,13 +212,13 @@ def create_dataset(b: dict = Body(...), conn=Depends(_db)):
     if need:
         raise HTTPException(422, f"필수 입력 누락: {', '.join(need)}")
     with conn.transaction():
-        if conn.execute("SELECT 1 FROM hdp.datst WHERE datst_cd=%s UNION ALL SELECT 1 FROM hdp.pvsn WHERE pvsn_cd=%s",
+        if conn.execute("SELECT 1 FROM hdp.mtdt_datst WHERE datst_cd=%s UNION ALL SELECT 1 FROM hdp.mtdt_pvsn WHERE pvsn_cd=%s",
                         (b["dataset_code"], b["dataset_code"])).fetchone():
             raise HTTPException(409, "같은 데이터셋 코드가 있습니다")
-        did = conn.execute("""INSERT INTO hdp.datst (datst_cd, datst_se_cd, datst_type_cd, rgtr_id)
+        did = conn.execute("""INSERT INTO hdp.mtdt_datst (datst_cd, datst_se_cd, datst_type_cd, rgtr_id)
                               VALUES (%s,%s,%s,'관리자') RETURNING datst_sn dataset_id""",
                            (b["dataset_code"], b.get("category") or "임상", b.get("dataset_type"))).fetchone()["dataset_id"]
-        conn.execute("""INSERT INTO hdp.pvsn (pvsn_cd, datst_sn, ctlg_sn, pvsn_type_cd, aply_mth_cd, acs_url_addr, rgtr_id)
+        conn.execute("""INSERT INTO hdp.mtdt_pvsn (pvsn_cd, datst_sn, ctlg_sn, pvsn_type_cd, aply_mth_cd, acs_url_addr, rgtr_id)
                         VALUES (%s,%s,%s,%s,%s,%s,'관리자')""",   # 창구는 카탈로그가 정함 (11/17 #6)
                      (b["dataset_code"], did, b["catalog_id"], b.get("provider_type") or "단독",
                       M.ACCESS_CD.get(b.get("access_type") or "링크연결", "LINK"), b.get("access_url")))
@@ -231,7 +231,7 @@ def create_dataset(b: dict = Body(...), conn=Depends(_db)):
                 raise HTTPException(422, str(e))
         else:
             org = M.ensure_org(conn, b["provider"], user="관리자", source=f"데이터셋 등록 {b['dataset_code']}")
-        vid = conn.execute("""INSERT INTO hdp.datst_ver (datst_sn, ver_seq, std_ver_sn, pvsn_inst_sn, stts_cd,
+        vid = conn.execute("""INSERT INTO hdp.mtdt_datst_ver (datst_sn, ver_seq, std_ver_sn, pvsn_inst_sn, stts_cd,
                               rgtr_id, mdfr_id, chg_cn) VALUES (%s,1,%s,%s,'작성','관리자','관리자','신규 등록')
                               RETURNING datst_ver_sn dataset_version_id""", (did, M.profile_id(conn), org)).fetchone()["dataset_version_id"]
         a = {x["attr_cd"]: x["attribute_id"] for x in M.attrs(conn)}
@@ -250,10 +250,10 @@ def update_dataset(dataset_id: int, b: dict = Body(...), conn=Depends(_db)):
         ocols["access_type_cd"] = M.ACCESS_CD.get(b["access_type"], b["access_type"])
     with conn.transaction():
         if sets:
-            conn.execute(f"UPDATE hdp.datst SET {std.set_sql('meta.dataset', sets)} WHERE datst_sn=%s", [*sets.values(), dataset_id])
+            conn.execute(f"UPDATE hdp.mtdt_datst SET {std.set_sql('meta.dataset', sets)} WHERE datst_sn=%s", [*sets.values(), dataset_id])
         if ocols:
             oid = b.get("offering_id") or M.main_offering(conn, dataset_id)
-            conn.execute(f"UPDATE hdp.pvsn SET {std.set_sql('meta.offering', ocols)}, mdfcn_dt=now(), mdfr_id='관리자' WHERE pvsn_sn=%s",
+            conn.execute(f"UPDATE hdp.mtdt_pvsn SET {std.set_sql('meta.offering', ocols)}, mdfcn_dt=now(), mdfr_id='관리자' WHERE pvsn_sn=%s",
                          [*ocols.values(), oid])
         M.audit(conn, "dataset", dataset_id, "수정", after={k: str(v) for k, v in b.items()})
     try:
@@ -276,8 +276,8 @@ def version_get(version_id: int, conn=Depends(_db)):
     if not v:
         raise HTTPException(404)
     v["attrs"] = M.attrs(conn)
-    v["orgs"] = conn.execute("SELECT inst_sn org_id, inst_nm org_name FROM hdp.inst ORDER BY inst_nm").fetchall()
-    cur = conn.execute("SELECT now_ver_sn current_version_id FROM hdp.datst WHERE datst_sn=%s", (v["dataset_id"],)).fetchone()["current_version_id"]
+    v["orgs"] = conn.execute("SELECT inst_sn org_id, inst_nm org_name FROM hdp.com_inst ORDER BY inst_nm").fetchall()
+    cur = conn.execute("SELECT now_ver_sn current_version_id FROM hdp.mtdt_datst WHERE datst_sn=%s", (v["dataset_id"],)).fetchone()["current_version_id"]
     if cur and cur != version_id:   # 현재 적용본과 달라진 속성 표시
         old = {(x["attribute_id"], x["value_seq"]): x["value"] for x in M.version_values(conn, cur, v["offering_id"])}
         new = {(x["attribute_id"], x["value_seq"]): x["value"] for x in M.version_values(conn, version_id, v["offering_id"])}
@@ -293,7 +293,7 @@ def version_values(version_id: int, b: dict = Body(...), conn=Depends(_db)):
         with conn.transaction():
             r = M.save_values(conn, version_id, b.get("rows") or [], user=b.get("user") or "관리자")
             if "provider_org_id" in b or "change_note" in b:
-                conn.execute("""UPDATE hdp.datst_ver SET pvsn_inst_sn=coalesce(%s, pvsn_inst_sn),
+                conn.execute("""UPDATE hdp.mtdt_datst_ver SET pvsn_inst_sn=coalesce(%s, pvsn_inst_sn),
                                 chg_cn=coalesce(%s, chg_cn) WHERE datst_ver_sn=%s""",
                              (b.get("provider_org_id"), b.get("change_note"), version_id))
     except ValueError as e:
@@ -312,7 +312,7 @@ def version_status(version_id: int, b: dict = Body(...), conn=Depends(_db)):
         with conn.transaction():
             st = M.set_status(conn, version_id, b.get("action"), user=b.get("user") or "관리자", reason=b.get("reason"), force=force)
             if force and b.get("action") == "apply":   # 이번 갱신 + 이 데이터셋의 열린 보류를 함께 '처리됨'으로
-                did = conn.execute("SELECT datst_sn dataset_id FROM hdp.datst_ver WHERE datst_ver_sn=%s", (version_id,)).fetchone()["dataset_id"]
+                did = conn.execute("SELECT datst_sn dataset_id FROM hdp.mtdt_datst_ver WHERE datst_ver_sn=%s", (version_id,)).fetchone()["dataset_id"]
                 conn.execute("""UPDATE hdp.srch_updt_hstry SET prcs_cn=%s, prcr_id=%s, prcs_dt=now()
                                 WHERE prcs_dt IS NULL AND (updt_sn=(SELECT max(updt_sn) FROM hdp.srch_updt_hstry)
                                       OR (stts_cd='보류' AND %s = ANY(datst_sn_list)))""",
@@ -326,27 +326,27 @@ def version_status(version_id: int, b: dict = Body(...), conn=Depends(_db)):
 
 @admin.delete("/versions/{version_id}")
 def version_delete(version_id: int, conn=Depends(_db)):
-    v = conn.execute("SELECT datst_ver_sn dataset_version_id, datst_sn dataset_id, ver_seq version_no, std_ver_sn profile_id, load_sn batch_id, pvsn_inst_sn provider_org_id, stts_cd status_cd, rjct_rsn_cn reject_reason_txt, prvc_insp_cn sensitive_check, aplcn_bgng_dt valid_from_at, aplcn_end_dt valid_to_at, chg_cn change_txt, reg_dt created_at, rgtr_id created_by, mdfcn_dt updated_at, mdfr_id updated_by FROM hdp.datst_ver WHERE datst_ver_sn=%s", (version_id,)).fetchone()
+    v = conn.execute("SELECT datst_ver_sn dataset_version_id, datst_sn dataset_id, ver_seq version_no, std_ver_sn profile_id, load_sn batch_id, pvsn_inst_sn provider_org_id, stts_cd status_cd, rjct_rsn_cn reject_reason_txt, prvc_insp_cn sensitive_check, aplcn_bgng_dt valid_from_at, aplcn_end_dt valid_to_at, chg_cn change_txt, reg_dt created_at, rgtr_id created_by, mdfcn_dt updated_at, mdfr_id updated_by FROM hdp.mtdt_datst_ver WHERE datst_ver_sn=%s", (version_id,)).fetchone()
     if not v or v["status_cd"] not in ("작성", "반려"):
         raise HTTPException(409, "작성·반려 상태의 버전만 지울 수 있습니다")
     if conn.execute("SELECT 1 FROM hdp.aply_trgt WHERE datst_ver_sn=%s", (version_id,)).fetchone():
         raise HTTPException(409, "신청서가 가리키는 버전은 지울 수 없습니다")
     with conn.transaction():
         conn.execute("DELETE FROM hdp.mtdt_vl WHERE datst_ver_sn=%s", (version_id,))
-        conn.execute("DELETE FROM hdp.datst_artcl WHERE datst_tbl_sn IN (SELECT datst_tbl_sn table_id FROM hdp.datst_tbl WHERE datst_ver_sn=%s)",
+        conn.execute("DELETE FROM hdp.mtdt_datst_artcl WHERE datst_tbl_sn IN (SELECT datst_tbl_sn table_id FROM hdp.mtdt_datst_tbl WHERE datst_ver_sn=%s)",
                      (version_id,))
-        conn.execute("DELETE FROM hdp.datst_tbl WHERE datst_ver_sn=%s", (version_id,))
-        conn.execute("DELETE FROM hdp.datst_ver WHERE datst_ver_sn=%s", (version_id,))
-        left = conn.execute("SELECT count(*) n FROM hdp.datst_ver WHERE datst_sn=%s", (v["dataset_id"],)).fetchone()["n"]
+        conn.execute("DELETE FROM hdp.mtdt_datst_tbl WHERE datst_ver_sn=%s", (version_id,))
+        conn.execute("DELETE FROM hdp.mtdt_datst_ver WHERE datst_ver_sn=%s", (version_id,))
+        left = conn.execute("SELECT count(*) n FROM hdp.mtdt_datst_ver WHERE datst_sn=%s", (v["dataset_id"],)).fetchone()["n"]
         if not left:   # 버전이 하나도 안 남으면 데이터셋·제공도 정리 (새로 등록하다 그만둔 경우)
             conn.execute("DELETE FROM hdp.srch_doc WHERE datst_sn=%s", (v["dataset_id"],))
-            conn.execute("DELETE FROM hdp.datst_ltrt WHERE datst_sn=%s", (v["dataset_id"],))
-            conn.execute("UPDATE hdp.srch_cnd SET datst_sn_list = array_remove(datst_sn_list, %s) WHERE %s = ANY(datst_sn_list)",
+            conn.execute("DELETE FROM hdp.rsch_datst_ltrt WHERE datst_sn=%s", (v["dataset_id"],))
+            conn.execute("UPDATE hdp.rsch_srch_cnd SET datst_sn_list = array_remove(datst_sn_list, %s) WHERE %s = ANY(datst_sn_list)",
                          (v["dataset_id"], v["dataset_id"]))
-            conn.execute("DELETE FROM hdp.datst_jgmt WHERE pvsn_sn IN (SELECT pvsn_sn offering_id FROM hdp.pvsn WHERE datst_sn=%s)",
+            conn.execute("DELETE FROM hdp.mtdt_datst_jgmt WHERE pvsn_sn IN (SELECT pvsn_sn offering_id FROM hdp.mtdt_pvsn WHERE datst_sn=%s)",
                          (v["dataset_id"],))
-            conn.execute("DELETE FROM hdp.pvsn WHERE datst_sn=%s", (v["dataset_id"],))
-            conn.execute("DELETE FROM hdp.datst WHERE datst_sn=%s", (v["dataset_id"],))
+            conn.execute("DELETE FROM hdp.mtdt_pvsn WHERE datst_sn=%s", (v["dataset_id"],))
+            conn.execute("DELETE FROM hdp.mtdt_datst WHERE datst_sn=%s", (v["dataset_id"],))
         M.audit(conn, "dataset_version", version_id, "삭제", before={"dataset_id": v["dataset_id"], "version_no": v["version_no"]})
     return {"ok": True}
 
@@ -387,7 +387,7 @@ def org_detail(org_id: int, conn=Depends(_db)):
         _org_err(e)
     if not r:
         raise HTTPException(404)
-    r["all_orgs"] = conn.execute("SELECT inst_sn org_id, inst_nm org_nm, fndn_se_cd found_type_cd FROM hdp.inst WHERE (use_yn = 'Y') AND inst_sn <> %s ORDER BY inst_nm",
+    r["all_orgs"] = conn.execute("SELECT inst_sn org_id, inst_nm org_nm, fndn_se_cd found_type_cd FROM hdp.com_inst WHERE (use_yn = 'Y') AND inst_sn <> %s ORDER BY inst_nm",
                                  (org_id,)).fetchall()
     return r
 
@@ -518,13 +518,13 @@ def attributes(conn=Depends(_db)):
     for r in rows:
         r["used"] = use.get(r["attribute_id"], 0)
     prof = conn.execute("""SELECT p.std_ver_sn profile_id, p.std_nm profile_nm, p.ver_nm version_txt, to_date(p.pblcn_ymd, 'YYYYMMDD') released_dt, p.stts_cd status_cd, p.chg_cn change_txt, p.mng_inst_sn owner_org_id, p.orgtxt_url_addr source_url, p.std_ver_sn profile_ver_id, p.stts_cd status, p.std_nm profile_name, p.ver_nm ver_major, '' ver_minor
-                           FROM hdp.std_ver p ORDER BY std_ver_sn DESC""").fetchall()
+                           FROM hdp.mtdt_std_ver p ORDER BY std_ver_sn DESC""").fetchall()
     for p in prof:      # 화면 표시 '{profile_name} {ver_major}.{ver_minor}' 호환
         p["ver_major"], p["ver_minor"] = p["version_txt"], ""
-    sets = conn.execute("""SELECT cs.cd_group_sn code_set_id, cs.cd_group_nm code_set_name, cs.src_nm system_name FROM hdp.cd_group cs
+    sets = conn.execute("""SELECT cs.cd_group_sn code_set_id, cs.cd_group_nm code_set_name, cs.src_nm system_name FROM hdp.com_cd_group cs
                            WHERE cs.src_type_cd IN ('LV1_VOCAB','PORTAL')
                            ORDER BY cs.cd_group_sn""").fetchall()
-    hist = conn.execute("""SELECT chg_hstry_sn hist_id, chg_se_cd action, chg_aftr_cn after_json, chg_dt changed_at FROM hdp.chg_hstry
+    hist = conn.execute("""SELECT chg_hstry_sn hist_id, chg_se_cd action, chg_aftr_cn after_json, chg_dt changed_at FROM hdp.com_chg_hstry
                            WHERE trgt_tbl_nm IN ('attribute','profile_attribute') ORDER BY chg_hstry_sn DESC LIMIT 30""").fetchall()
     return {"attributes": rows, "profiles": prof, "code_sets": sets, "history": hist}
 
@@ -535,13 +535,13 @@ def attribute_add(b: dict = Body(...), conn=Depends(_db)):
         raise HTTPException(422, "속성 코드와 한글 이름은 필수입니다")
     code = b["attr_code"].upper().strip()
     with conn.transaction():
-        r = conn.execute("""INSERT INTO hdp.atrb (atrb_cd, src_se_cd, cls_cd, rdf_atrb_nm, korn_nm, dfn_cn, mtdt_level_cd,
+        r = conn.execute("""INSERT INTO hdp.mtdt_atrb (atrb_cd, src_se_cd, cls_cd, rdf_atrb_nm, korn_nm, dfn_cn, mtdt_level_cd,
                             vl_type_cd, rept_prm_yn, cd_group_sn, strg_pstn_cd)
                             VALUES (%s,'HDP_EXT',%s,%s,%s,%s,%s,%s,CASE (%s)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END,%s,'VALUE') RETURNING *""",
                          (code, b.get("class_name") if b.get("class_name") not in (None, "Extension") else "포털확장",
                           b.get("rdf_property") or f"hdp:{code.lower()}", b["label_ko"], b.get("definition"), b.get("meta_level") or "LV1",
                           b.get("value_type") or "TEXT", bool(b.get("is_repeatable")), b.get("code_set_id"))).fetchone()
-        conn.execute("INSERT INTO hdp.std_ver_atrb (std_ver_sn, atrb_sn, rqt_level_cd, indct_seq) VALUES (%s,%s,%s,%s)",
+        conn.execute("INSERT INTO hdp.mtdt_std_ver_atrb (std_ver_sn, atrb_sn, rqt_level_cd, indct_seq) VALUES (%s,%s,%s,%s)",
                      (M.profile_id(conn), r["attribute_id"], b.get("requirement") or "선택", b.get("display_order") or 900))
         M.audit(conn, "attribute", r["attribute_id"], "등록", after={k: str(v) for k, v in r.items()})
     return r
@@ -554,8 +554,8 @@ PA_COLS = {"requirement": "requirement_cd", "display_order": "display_no", "is_a
 
 @admin.put("/attributes/{attribute_id}")
 def attribute_update(attribute_id: int, b: dict = Body(...), conn=Depends(_db)):
-    old = conn.execute("""SELECT a.atrb_sn attribute_id, a.atrb_cd attr_cd, a.src_se_cd namespace_cd, a.cls_cd class_cd, a.rdf_atrb_nm rdf_property, a.eng_nm en_nm, a.korn_nm label_ko, a.dfn_cn definition_txt, a.mtdt_level_cd meta_level_cd, a.vl_type_cd value_type_cd, (a.rept_prm_yn = 'Y') is_repeatable, a.cd_group_sn code_set_id, a.strg_pstn_cd store_target_cd, a.strg_col_nm store_column_txt, a.com_rmrk_cn common_note_txt, pa.rqt_level_cd requirement_cd, pa.indct_seq display_no, (pa.use_yn = 'Y') is_active FROM hdp.atrb a
-                          JOIN hdp.std_ver_atrb pa USING (atrb_sn) WHERE atrb_sn=%s AND pa.std_ver_sn=%s""",
+    old = conn.execute("""SELECT a.atrb_sn attribute_id, a.atrb_cd attr_cd, a.src_se_cd namespace_cd, a.cls_cd class_cd, a.rdf_atrb_nm rdf_property, a.eng_nm en_nm, a.korn_nm label_ko, a.dfn_cn definition_txt, a.mtdt_level_cd meta_level_cd, a.vl_type_cd value_type_cd, (a.rept_prm_yn = 'Y') is_repeatable, a.cd_group_sn code_set_id, a.strg_pstn_cd store_target_cd, a.strg_col_nm store_column_txt, a.com_rmrk_cn common_note_txt, pa.rqt_level_cd requirement_cd, pa.indct_seq display_no, (pa.use_yn = 'Y') is_active FROM hdp.mtdt_atrb a
+                          JOIN hdp.mtdt_std_ver_atrb pa USING (atrb_sn) WHERE atrb_sn=%s AND pa.std_ver_sn=%s""",
                        (attribute_id, M.profile_id(conn))).fetchone()
     a_sets = {ATTR_COLS[k]: b[k] for k in ATTR_COLS if k in b}
     p_sets = {PA_COLS[k]: b[k] for k in PA_COLS if k in b}
@@ -563,9 +563,9 @@ def attribute_update(attribute_id: int, b: dict = Body(...), conn=Depends(_db)):
         raise HTTPException(404)
     with conn.transaction():
         if a_sets:   # 속성의 뜻(개념) — 판이 바뀌어도 같은 행
-            conn.execute(f"UPDATE hdp.atrb SET {std.set_sql('meta.attribute', a_sets)} WHERE atrb_sn=%s", [*a_sets.values(), attribute_id])
+            conn.execute(f"UPDATE hdp.mtdt_atrb SET {std.set_sql('meta.attribute', a_sets)} WHERE atrb_sn=%s", [*a_sets.values(), attribute_id])
         if p_sets:   # 이 판에서의 요구 수준·순서·사용 여부
-            conn.execute(f"UPDATE hdp.std_ver_atrb SET {std.set_sql('meta.profile_attribute', p_sets)} WHERE atrb_sn=%s AND std_ver_sn=%s",
+            conn.execute(f"UPDATE hdp.mtdt_std_ver_atrb SET {std.set_sql('meta.profile_attribute', p_sets)} WHERE atrb_sn=%s AND std_ver_sn=%s",
                          [*p_sets.values(), attribute_id, M.profile_id(conn)])
         M.audit(conn, "attribute", attribute_id, "수정", before={k: str(old[k]) for k in {**a_sets, **p_sets}},
                 after={k: str(v) for k, v in {**a_sets, **p_sets}.items()})

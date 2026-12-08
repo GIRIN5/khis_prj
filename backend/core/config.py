@@ -104,7 +104,7 @@ def v03_installed() -> bool:
     import psycopg
     try:
         with psycopg.connect(dsn(PORTAL_DB), connect_timeout=5) as c:
-            return bool(c.execute("SELECT to_regclass('hdp.agt') IS NOT NULL AND to_regclass('hdp.aply_doc') IS NOT NULL").fetchone()[0])
+            return bool(c.execute("SELECT to_regclass('hdp.com_agt') IS NOT NULL AND to_regclass('hdp.aply_doc') IS NOT NULL").fetchone()[0])
     except Exception:  # noqa: BLE001 - DB가 없으면 v0.3 아님
         return False
 

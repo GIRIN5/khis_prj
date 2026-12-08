@@ -35,7 +35,7 @@ COLS = ["번호", "구분", "데이터", "논문 제목", "영문 제목", "연�
 BASE = """SELECT dd.datst_sn dataset_id, dd.ltrt_sn document_id, dd.jgmt_mnbd_cd judged_by_cd, coalesce(dd.bss_cn, dd.jgmt_rsn_cn) reason,
                  d.src_cd source_cd, d.src_idntf_no source_key, d.ttl title, d.eng_ttl title_en, (d.pblcn_yr)::int pub_yr, d.ispl_nm venue_nm, d.abst_cn abstract_txt,
                  coalesce((SELECT ttl title FROM hdp.srch_doc s WHERE s.datst_sn = dd.datst_sn LIMIT 1), ds.datst_cd) ds_title
-          FROM hdp.datst_ltrt dd JOIN hdp.ltrt d USING (ltrt_sn) JOIN hdp.datst ds USING (datst_sn)"""
+          FROM hdp.rsch_datst_ltrt dd JOIN hdp.rsch_ltrt d USING (ltrt_sn) JOIN hdp.mtdt_datst ds USING (datst_sn)"""
 WHO = "연결 표본 검수"
 
 
@@ -137,7 +137,7 @@ def load(conn, path, apply):
         print("DB에 반영하려면 --apply 를 붙여 다시 실행"); return
     ds_ids = set()
     for ds, doc, verdict, appr, memo in todo:
-        conn.execute("""UPDATE hdp.datst_ltrt SET jgmt_cd = %s, jgmt_mnbd_cd = '사람', jgmt_dt = now(),
+        conn.execute("""UPDATE hdp.rsch_datst_ltrt SET jgmt_cd = %s, jgmt_mnbd_cd = '사람', jgmt_dt = now(),
                                jgmt_rsn_cn = left(coalesce(%s, jgmt_rsn_cn), 200),
                                aprv_cd = %s, autzr_id = CASE WHEN %s::text IS NULL THEN NULL ELSE %s END,
                                aprv_dt = CASE WHEN %s::text IS NULL THEN NULL ELSE now() END,

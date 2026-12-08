@@ -33,7 +33,7 @@ def detect_type(text: str):
 
 
 TPL_SQL = """SELECT tmplt_cd template_id, tmplt_nm template_nm, doc_type_cd doc_type, aplcn_trgt_cn apply_to, sect_cn sections,
-                    ver_seq version, mdfcn_dt updated_at FROM hdp.doc_tmplt"""
+                    ver_seq version, mdfcn_dt updated_at FROM hdp.aply_doc_tmplt"""
 
 
 def template(conn, template_id):
@@ -66,18 +66,18 @@ def appl_versions(conn, appl):
     if not ids:
         return []
     cur = {r["dataset_id"]: r["current_version_id"] for r in conn.execute(
-        "SELECT datst_sn dataset_id, now_ver_sn current_version_id FROM hdp.datst WHERE datst_sn = ANY(%s)", (ids,))}
+        "SELECT datst_sn dataset_id, now_ver_sn current_version_id FROM hdp.mtdt_datst WHERE datst_sn = ANY(%s)", (ids,))}
     return [cur[i] for i in ids if cur.get(i)]
 
 
 DESIGN_SQL = """SELECT r.rsch_design_sn design_id, r.rsch_prps_cn intent_text, r.design_cn design, r.vrfc_rslt_cn validation,
        r.trgt_scl_cn size_check, r.clot_sn ai_call_id, r.rgtr_id created_by, r.reg_dt created_at, r.mdfcn_dt updated_at,
-       (SELECT min(q.cohrt_inq_sn) FROM hdp.cohrt_inq q WHERE q.rsch_design_sn = r.rsch_design_sn
+       (SELECT min(q.cohrt_inq_sn) FROM hdp.aply_cohrt_inq q WHERE q.rsch_design_sn = r.rsch_design_sn
          AND coalesce(q.orgtxt_cnd_cn, '') NOT LIKE '[연구설계 #%%') cohort_query_id,
        (SELECT json_build_object('call_id', c.clot_sn, 'model_id', c.task_mdl_cd, 'endpoint_id', c.mdl_lnkg_cd, 'model_name', e.mdl_nm,
                                  'latency_ms', c.rspns_hr_ms, 'fallback', c.lnkg_rnk > 0)
-        FROM hdp.clot_log c LEFT JOIN hdp.mdl_lnkg e ON e.mdl_lnkg_cd = c.mdl_lnkg_cd WHERE c.clot_sn = r.clot_sn) ai_meta
-FROM hdp.rsch_design r"""
+        FROM hdp.ai_clot_log c LEFT JOIN hdp.ai_mdl_lnkg e ON e.mdl_lnkg_cd = c.mdl_lnkg_cd WHERE c.clot_sn = r.clot_sn) ai_meta
+FROM hdp.aply_rsch_design r"""
 
 
 def design_get(conn, design_id):
@@ -252,7 +252,7 @@ def edit_ratio(a, b):
 
 # ------------------------------------------------------------------ 피드백 (연구자 수정 학습)
 def feedback(conn, template_id):
-    rows = conn.execute("""SELECT e.sect_nm section_key, e.mdfcn_rt edit_ratio, e.last_cn human_text FROM hdp.doc_mdfcn_hstry e
+    rows = conn.execute("""SELECT e.sect_nm section_key, e.mdfcn_rt edit_ratio, e.last_cn human_text FROM hdp.aply_doc_mdfcn_hstry e
                            JOIN hdp.aply_doc d USING (aply_doc_sn) WHERE d.tmplt_cd=%s
                            ORDER BY e.mdfcn_sn DESC LIMIT 200""", (template_id,)).fetchall()
     agg = {}
@@ -271,11 +271,11 @@ def record_edits(conn, doc, model_lookup=None):
     for s in doc["sections"]:
         if not s.get("ai_text") or s["content"] == s["ai_text"]:
             continue
-        dup = conn.execute("""SELECT 1 FROM hdp.doc_mdfcn_hstry WHERE aply_doc_sn=%s AND sect_nm=%s AND last_cn=%s""",
+        dup = conn.execute("""SELECT 1 FROM hdp.aply_doc_mdfcn_hstry WHERE aply_doc_sn=%s AND sect_nm=%s AND last_cn=%s""",
                            (doc["doc_id"], s["key"], s["content"])).fetchone()
         if dup:
             continue
-        conn.execute("""INSERT INTO hdp.doc_mdfcn_hstry (aply_doc_sn, sect_nm, ai_rcmdtn_cn, last_cn, mdfcn_rt, clot_sn)
+        conn.execute("""INSERT INTO hdp.aply_doc_mdfcn_hstry (aply_doc_sn, sect_nm, ai_rcmdtn_cn, last_cn, mdfcn_rt, clot_sn)
                         VALUES (%s,%s,%s,%s,%s,%s)""",
                      (doc["doc_id"], s["key"], s["ai_text"], s["content"], edit_ratio(s["ai_text"], s["content"]),
                       (s.get("ai") or {}).get("call_id")))

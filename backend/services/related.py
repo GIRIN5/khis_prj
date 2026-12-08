@@ -71,7 +71,7 @@ def _load(conn):
     rows = conn.execute("""
         SELECT s.pvsn_sn offering_id, s.datst_sn dataset_id, s.ttl title, s.inst_sn org_id, s.inst_nm org_nm, s.thss_cnt paper_cnt, s.tpc_list themes, s.kywd_list keywords, s.expln_cn description_txt,
                s.embd_vctr embedding, coalesce(d.up_datst_sn, d.datst_sn) series_id
-          FROM hdp.srch_doc s JOIN hdp.datst d ON d.datst_sn = s.datst_sn
+          FROM hdp.srch_doc s JOIN hdp.mtdt_datst d ON d.datst_sn = s.datst_sn
          WHERE d.oper_stts_cd = '운영'""").fetchall()
     bags = [Counter(_grams(r["title"]) * 3 + _grams(" ".join(r["keywords"] or [])) * 2 + _grams(r["description_txt"])) for r in rows]
     df = Counter(g for b in bags for g in b)

@@ -28,12 +28,13 @@ def _ai_fail(e):
 INTENT_PAPER = r"논문|선행\s*연구|문헌|연구\s*(성과|사례|결과|실적|동향)|publication|paper"
 STOP = r"(을|를|이|가|은|는|에서|으로|로|의|와|과|에|도|만)$"
 ASK_SYSTEM = """보건의료데이터 중개포털의 검색 도우미. 아래 [근거 목록]에 있는 데이터셋·논문만 근거로 답한다.
-목록에 없는 데이터셋·논문·기관·수치는 절대 만들지 않는다. 확실하지 않으면 '목록에서 확인되지 않습니다'라고 쓴다.
+목록에 없는 데이터셋·논문·기관·수치는 절대 만들지 않는다. 확실하지 않으면 '확인되지 않습니다'라고 쓴다.
+'근거 목록'·'목록'이라는 말은 답에 쓰지 않는다(사용자는 이 목록을 보지 못함).
 수치는 근거 목록에 적힌 값만 쓰고, 여러 값을 더하거나 계산해 새 숫자를 만들지 않는다. 근거 목록의 개수('총 n개')나 '가장 많이 활용되는'처럼 목록에 없는 평가도 쓰지 않는다.
 
 형식 — 화면이 이 형식으로 나눠 보여 주므로 반드시 아래 순서와 모양을 지킨다:
 1) 맨 첫 줄: '[요약] '으로 시작하는 한 문장. 이번 질문에 대한 직접 답(어떤 성격의 데이터가 맞는지, 무엇부터 보면 좋은지). D번호와 개수('총 n개')는 쓰지 않는다. 이전 답변의 문장을 되풀이하지 않는다.
-2) 빈 줄 하나, 그다음 질문에 맞는 데이터셋을 최대 5개(6개 이상 쓰지 않는다, 같은 번호를 두 번 쓰지 않는다). 맞는 것만 쓰고 개수를 채우려고 관계가 먼 데이터를 넣지 않는다. 맞는 게 없으면 1)만 쓴다.
+2) 빈 줄 하나, 그다음 질문에 맞는 데이터셋을 최대 5개(6개 이상 쓰지 않는다, 같은 번호를 두 번 쓰지 않는다). 맞는 것만 쓰고 개수를 채우려고 관계가 먼 데이터를 넣지 않는다. 맞는 게 없으면 1)만 쓴다 — 이때 [요약]은 질문에 맞는 데이터셋은 찾지 못했다는 것과, 논문이 있으면 관련 논문을 참고하라는 것을 한 문장으로.
    데이터셋 하나는 한 줄: '- [D번호] ' 다음에 같은 줄로 설명 2~3문장을 꼭 쓴다(설명 없이 번호만 쓰면 안 됨).
    - 데이터셋 이름·기관명은 쓰지 않는다 — 화면이 번호로 이름·기관을 채워 바로 위에 보여 줌. 설명은 이름이 아니라 내용으로 시작한다.
    - 설명은 3~4문장: ① 대상 · 기간 · 대상자 수(규모) ② 담긴 주요 항목(포함 테이블 · 키워드에서 구체적으로) ③ 쓸 수 있는 연구와 이번 질문에 맞는 점 ④ 신청 방법(신청 창구 · IRB 필요 여부 · 바로 내려받기 등 — '상세'의 신청 절차에 그 말이 적혀 있을 때만, 없으면 쓰지 않는다).
@@ -98,7 +99,8 @@ def _prepare(conn, q, hist=()):
         for p in P.dataset_papers(conn, d["dataset_id"], limit=3):
             linked.append({**p, "dataset_title": d["title"]})
     # 논문은 포털 게시 논문(데이터셋을 썼다고 판정 · 공개된 논문)에서만 찾음 — 연구정보 탭과 같은 기준, 원본(pmd · kci)은 서버에 없음 (12/7 결정)
-    pres = P.search_linked(conn, terms, limit=6) if intent == "paper" or not ds else {"items": [], "total": 0, "query_used": "", "mode": ""}
+    # 데이터셋 질문에서도 함께 찾음 (12/7) — 이때는 한국어 낱말로만 찾고 영어 번역(AI 호출)은 생략해 응답을 늦추지 않음
+    pres = P.search_linked(conn, terms, limit=6, translate=(intent == "paper" or not ds))
     out = {"intent": intent, "terms": terms, "datasets": ds, "linked_papers": linked, "papers": pres["items"],
            "paper_total": pres["total"], "paper_query": pres.get("query_used"), "answer": None, "ai": None}
     if not ds and not pres["items"]:
@@ -185,7 +187,7 @@ def ai_status(conn=Depends(_db)):
             out[mid] = G.model_status(conn, mid)
         except G.AIError as e:
             out[mid] = {"model_id": mid, "error": str(e)}
-    last = conn.execute("""SELECT (scs_yn = 'Y') ok, mdl_lnkg_cd endpoint_id, clot_dt created_at FROM hdp.clot_log WHERE task_mdl_cd IS NOT NULL
+    last = conn.execute("""SELECT (scs_yn = 'Y') ok, mdl_lnkg_cd endpoint_id, clot_dt created_at FROM hdp.ai_clot_log WHERE task_mdl_cd IS NOT NULL
                            ORDER BY clot_sn DESC LIMIT 1""").fetchone()
     out["last_call"] = last
     return out

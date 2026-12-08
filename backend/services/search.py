@@ -1,8 +1,10 @@
 """검색 — 1차 오픈 검색 규칙(DB 함수 hdp.search_full) 호출 · 결과 카드 · 필터 건수 · 의미검색(대화형 AI 전용)
 
-규칙 원본: db/sql/v03_search_full.sql (모든 단어 포함 → 0건이면 하나라도 → 끝말 떼고 하나라도, 기관 줄임말은 처음부터)
-의미검색(임베딩)은 대화형 AI(/api/v2/ask)에서만 씀 — 일반 검색은 키워드 규칙만 (11/24)
+규칙: DB 함수 hdp.search_full (12/8 V0015: 모든 단어 포함 → 0건이면 일반어 빼고 모든 단어 포함, 기관 줄임말은 처음부터)
+결과가 5건 미만이면 '유사한 데이터셋'(의미검색)을 따로 붙임 — similar=True 인 검색 화면 API 만
+의미검색(임베딩)을 결과에 섞는 것은 대화형 AI(/api/v2/ask)에서만 — 일반 검색의 결과 건수 · 순서는 키워드 규칙만 (11/24)
 """
+import logging
 import re
 
 from backend.services.metadata import ACCESS_CD, ACCESS_KO, TOPICS  # noqa: F401
@@ -45,12 +47,45 @@ def embed_search_index(conn, only_missing=True, wait_on_limit=True):
     return len(rows)
 
 
+log = logging.getLogger("hdp.search")
 _QVEC = {}    # 검색어 벡터 재사용 (같은 검색어를 다시 찾으면 임베딩 호출 안 함 — 무료 한도 절약)
+
+
+def _query_vec(conn, text):
+    """검색어 → 벡터 (같은 검색어는 다시 부르지 않음). 검색 문서를 만든 모델과 다르면(예비 모델로 넘어감) 쓰지 않음 → RuntimeError
+    반환: (벡터, 모델) — 대화형 AI 검색의 의미검색 · 결과가 적을 때 '유사한 데이터셋/논문'이 같이 씀 (12/8)"""
+    from backend.services.ai_gateway import embed, embed_endpoint
+    doc_model = conn.execute("SELECT embd_mdl_nm m FROM hdp.srch_doc WHERE embd_vctr IS NOT NULL LIMIT 1").fetchone()
+    if not doc_model:
+        raise RuntimeError("검색 문서 임베딩 없음")
+    sq = (text or "").strip()
+    ck = (embed_endpoint(conn)["endpoint_id"], sq)
+    if ck in _QVEC:
+        qv, model_id = _QVEC[ck]
+    else:
+        qv, model_id = embed(conn, [sq], kind="query", ref_type="meta_search")
+        if len(_QVEC) > 2000:
+            _QVEC.clear()
+        _QVEC[ck] = (qv, model_id)
+    if model_id != doc_model["m"]:     # 주 모델이 아닌 예비 모델로 넘어갔으면 의미검색을 하지 않음 (결과가 날마다 달라지지 않게)
+        raise RuntimeError(f"임베딩 모델이 검색 문서와 다름 ({model_id})")
+    return qv[0], model_id
+
+
+SIMILAR_UNDER = 5    # 결과가 이보다 적으면 '유사한 데이터셋/논문'을 따로 보여 줌 (12/8)
+SIMILAR_MAX = 50     # 유사도 기준값 이상을 가까운 순으로 최대 이만큼 돌려줌 — 화면은 5건 먼저, '더 보기'로 나머지 (12/8)
+
+
+def similar_min_sim(conn):
+    """'유사한 데이터셋/논문' 기준값 — AI 모델 관리 > 검색 임베딩 호출 설정의 similar_min_sim (없으면 대화형 AI의 min_sim).
+    값 정하는 근거: batch.search_sim_calib (검색어별 기준값마다 몇 건이 남는지 · 경계 근처 제목)"""
+    p = (conn.execute("SELECT clot_stng_cn p FROM hdp.ai_task_mdl WHERE task_mdl_cd = 'embedding'").fetchone() or {}).get("p") or {}
+    return float(p.get("similar_min_sim", p.get("min_sim", 0.35)))
 
 
 def _embed_params(conn):
     """의미검색 기준값 — AI 모델 관리 > 검색 임베딩의 호출 설정(params_json)에서 (모델마다 유사도 눈금이 달라서)"""
-    p = (conn.execute("SELECT clot_stng_cn p FROM hdp.task_mdl WHERE task_mdl_cd = 'embedding'").fetchone() or {}).get("p") or {}
+    p = (conn.execute("SELECT clot_stng_cn p FROM hdp.ai_task_mdl WHERE task_mdl_cd = 'embedding'").fetchone() or {}).get("p") or {}
     return (float(p.get("min_sim", 0.35)), float(p.get("sim_floor", 0.2)), float(p.get("sim_weight", 6)),
             int(p.get("max_extra", 10)))
 
@@ -63,14 +98,14 @@ CARD_SQL = """
          (s.clct_bgng_yr)::int temporal_start, (s.clct_end_yr)::int temporal_end, s.clct_prd_cn period_txt, s.trpr_cnt persons, s.nocs records,
          s.tpc_list themes, s.cnter_cd channel, s.pvsn_type_cd provider_type, s.dpcn_pvsn_cnt same_data_cnt, s.ptn_cnt_cn patient_txt,
          v.ver_seq version_seq, v.datst_ver_sn dataset_version_id, v.aplcn_bgng_dt valid_from, coalesce(v.mdfcn_dt, v.reg_dt) updated_at,
-         s.inq_cnt view_cnt, s.aply_cnt apply_cnt, coalesce(s.tbl_cnt, (SELECT count(*) FROM hdp.datst_tbl t WHERE t.datst_ver_sn=v.datst_ver_sn)) table_cnt,
+         s.inq_cnt view_cnt, s.aply_cnt apply_cnt, coalesce(s.tbl_cnt, (SELECT count(*) FROM hdp.mtdt_datst_tbl t WHERE t.datst_ver_sn=v.datst_ver_sn)) table_cnt,
          s.thss_cnt paper_cnt, c.ttl catalog_title, s.updt_tmng_nm updated_norm, s.updt_orgtxt_cn updated_raw, d.reg_dt issued_at,
-         (SELECT count(DISTINCT dp.ltrt_sn) FROM hdp.datst_ltrt dp JOIN hdp.ltrt p USING (ltrt_sn)
+         (SELECT count(DISTINCT dp.ltrt_sn) FROM hdp.rsch_datst_ltrt dp JOIN hdp.rsch_ltrt p USING (ltrt_sn)
            WHERE dp.datst_sn = s.datst_sn AND dp.jgmt_cd = '확인' AND coalesce(dp.aprv_cd, '') <> '반려' AND NOT (p.rcntt_yn = 'Y')
              AND (dp.aprv_cd = '승인' OR dp.jgmt_mnbd_cd = '의정원')) paper_reviewed_cnt   -- 검수된 논문 수 (12/3: 홈 숫자와 같은 기준)
-  FROM hdp.srch_doc s JOIN hdp.pvsn o USING (pvsn_sn) JOIN hdp.datst d ON d.datst_sn = s.datst_sn
-  JOIN hdp.datst_ver v ON v.datst_ver_sn = s.datst_ver_sn
-  LEFT JOIN hdp.ctlg c ON c.ctlg_sn = o.ctlg_sn
+  FROM hdp.srch_doc s JOIN hdp.mtdt_pvsn o USING (pvsn_sn) JOIN hdp.mtdt_datst d ON d.datst_sn = s.datst_sn
+  JOIN hdp.mtdt_datst_ver v ON v.datst_ver_sn = s.datst_ver_sn
+  LEFT JOIN hdp.mtdt_ctlg c ON c.ctlg_sn = o.ctlg_sn
   WHERE d.oper_stts_cd = '운영'"""
 
 
@@ -78,8 +113,9 @@ def terms_of(q):
     return [t for t in re.split(r"\s+", (q or "").lower().strip()) if t]
 
 
-# 0건일 때 넓혀 찾기는 DB 함수 hdp.search_full (설명서 4쪽 ⑥ 순서: 하나라도 → 끝말 떼고 하나라도, 11/24). 아래 strip_suffix 는 DB 함수 hdp.strip_suffix 와 같은 규칙(참고용)
-# 의정원 기준의 마지막 단계 '기관 줄임말'은 평소 검색에서 이미 표준명·별칭(cmm.org_name)으로 찾으므로 넓히기 단계로 두지 않음
+# 0건일 때 넓혀 찾기는 DB 함수 hdp.search_full — 12/8 V0015 부터 '일반어 빼고 다시'(hdp.drop_generic) 한 단계만.
+#   예전 '하나라도 → 끝말 떼고 하나라도'(설명서 4쪽 ⑥)는 흔한 단어로 결과가 폭주해 폐지. 아래 strip_suffix 는 이제 쓰지 않음(기록용)
+# 의정원 기준의 마지막 단계 '기관 줄임말'은 평소 검색에서 이미 표준명·별칭(hdp.com_inst_nm_list)으로 찾으므로 넓히기 단계로 두지 않음
 # (의정원 기준 대비 차이 기록 D-03)
 SUFFIX = re.compile(r"(에서|으로|에게|이며|이고|은|는|이|가|을|를|의|에|로|와|과|도|만)$")
 SUFFIX_WORDS = ("데이터", "자료", "db", "정보", "현황")
@@ -97,7 +133,7 @@ def strip_suffix(q):
 
 
 def search(conn, q="", category=None, topic=None, org=None, year_from=None, year_to=None, access=None, sort="relevance",
-           limit=200, use_ai=False, channel=None, sem_q=None):
+           limit=200, use_ai=False, channel=None, sem_q=None, similar=False):
     """반환: {items, facets, mode, relax, total}. 키워드 검색·0건 넓혀 찾기는 DB 함수 hdp.search_full (검색 시험과 같은 함수)
     의미검색(임베딩)은 대화형 AI 검색에서만 씀 — use_ai=True 는 /ask 만 넘김, sem_q = 임베딩할 원래 질문 (11/24 결정)
     같은 조건이면 언제나 같은 결과(재현성): 결과에 들어갈지는 키워드 규칙 + 고정된 임베딩 모델로만 정하고,
@@ -111,40 +147,26 @@ def search(conn, q="", category=None, topic=None, org=None, year_from=None, year
     if terms_of(q):
         hits = conn.execute("SELECT offering_cd, score, matched, relax_cd, used_q FROM hdp.search_full(%s)", (q,)).fetchall()
         step, used = (hits[0]["relax_cd"], hits[0]["used_q"]) if hits else (None, None)
-        mode = {"끝말제거": f"키워드 (조사·접미어를 떼고 '{used}'의 일부 단어로 넓힘)", "일부일치": "키워드 (일부 단어 포함으로 넓힘)"}.get(step, "키워드 (모든 단어 포함)")
-        if step == "끝말제거":
+        mode = {"일반어제외": f"키워드 (일반어를 빼고 '{used}'(으)로 찾음)"}.get(step, "키워드 (모든 단어 포함)")
+        if step == "일반어제외":     # 12/8 V0015: 넓히기는 이 한 단계만 (하나라도 · 끝말 떼기 폐지)
             relax = {"step": step, "used_q": used,
-                     "notice": f"'{q.strip()}'와(과) 일치하는 데이터가 없어, 조사·끝말을 뗀 '{used}'(으)로 찾은 결과를 보여 드립니다."}
-        elif step == "일부일치":
-            relax = {"step": step, "used_q": used,
-                     "notice": f"'{q.strip()}'의 단어가 모두 들어간 데이터가 없어, 일부 단어만 일치하는 결과를 보여 드립니다."}
+                     "notice": f"'{q.strip()}'와(과) 일치하는 데이터가 없어, '{used}'(으)로 찾은 결과를 보여 드립니다."}
         found = []
         for h in hits:
             r = by_cd.get(h["offering_cd"])
             if r:
                 r["score"], r["matched"] = float(h["score"] or 0), h["matched"]
                 found.append(r)
-        doc_model = conn.execute("SELECT embd_mdl_nm m FROM hdp.srch_doc WHERE embd_vctr IS NOT NULL LIMIT 1").fetchone()
-        if use_ai and doc_model:
+        if use_ai:
             try:
-                from backend.services.ai_gateway import cosine, embed, embed_endpoint
+                from backend.services.ai_gateway import cosine
                 min_sim, floor, weight, max_extra = _embed_params(conn)
-                sq = (sem_q or q).strip()
-                ck = (embed_endpoint(conn)["endpoint_id"], sq)
-                if ck in _QVEC:
-                    qv, model_id = _QVEC[ck]
-                else:
-                    qv, model_id = embed(conn, [sq], kind="query", ref_type="meta_search")
-                    if len(_QVEC) > 2000:
-                        _QVEC.clear()
-                    _QVEC[ck] = (qv, model_id)
-                if model_id != doc_model["m"]:     # 주 모델이 아닌 예비 모델로 넘어갔으면 의미검색을 하지 않음 (결과가 날마다 달라지지 않게)
-                    raise RuntimeError(f"임베딩 모델이 검색 문서와 다름 ({model_id})")
+                qv, model_id = _query_vec(conn, sem_q or q)
                 emb = {r["offering_id"]: r["embedding"] for r in conn.execute(
                     "SELECT pvsn_sn offering_id, embd_vctr embedding FROM hdp.srch_doc WHERE embd_mdl_nm=%s", (model_id,))}
                 extra = []
                 for r in rows:
-                    sim = cosine(qv[0], emb[r["offering_id"]]) if r["offering_id"] in emb else 0
+                    sim = cosine(qv, emb[r["offering_id"]]) if r["offering_id"] in emb else 0
                     r["sim"] = round(sim, 3)
                     if sim >= min_sim and r not in found:       # 키워드에 안 걸린 것 중 충분히 가까운 것만 더함
                         extra.append(r)
@@ -203,7 +225,41 @@ def search(conn, q="", category=None, topic=None, org=None, year_from=None, year
     # 최신 = 포털 등록일(카탈로그 레코드 최초 발행일, 신규 배지와 같은 기준 — 12/3). 같으면 위 순서(갱신일 → 가나다)
     items.sort(key={"latest": lambda r: -(r["issued_at"].timestamp() if r.get("issued_at") else 0),
                     "views": lambda r: -(r["view_cnt"] or 0)}.get(sort, lambda r: -r["score"]))
-    return {"items": items[:limit], "total": len(items), "facets": facets, "mode": mode, "relax": relax}
+    sim_items = []
+    if similar and terms_of(q) and len(items) < SIMILAR_UNDER:
+        sim_items = _similar(conn, q, all_rows, {r["offering_id"] for r in items}, keep)
+    return {"items": items[:limit], "total": len(items), "facets": facets, "mode": mode, "relax": relax, "similar": sim_items}
+
+
+def _similar(conn, q, cards, exclude, keep):
+    """결과가 적을 때 따로 보여 줄 '유사한 데이터셋' (12/8): 검색어 문장을 임베딩 → 검색 문서와 유사도 기준값 이상, 결과에 이미 있는 것 · 필터에 안 맞는 것 제외,
+    가까운 순 최대 SIMILAR_MAX건. 본 결과(건수 · 순서)에는 섞지 않음. 임베딩 실패 · 기준값 이상 없음 → [] (화면은 영역을 숨김)"""
+    try:
+        from backend.services.ai_gateway import cosine
+        min_sim = similar_min_sim(conn)
+        qv, model_id = _query_vec(conn, q)
+        emb = {r["offering_id"]: r["embedding"] for r in conn.execute(
+            "SELECT pvsn_sn offering_id, embd_vctr embedding FROM hdp.srch_doc WHERE embd_mdl_nm=%s", (model_id,))}
+    except Exception as e:  # noqa: BLE001 - 의미검색 실패 시 영역만 숨김
+        log.warning("유사한 데이터셋 생략: %s", str(e)[:120])
+        return []
+    out = []
+    for r in cards:
+        if r["offering_id"] in exclude or r["offering_id"] not in emb or not keep(r):
+            continue
+        sim = cosine(qv, emb[r["offering_id"]])
+        if sim >= min_sim:
+            out.append({**r, "sim": round(sim, 3), "score": r.get("score", 0)})
+    out.sort(key=lambda x: -x["sim"])
+    seen, res = set(), []
+    for r in out:                      # 같은 데이터셋이 창구별로 여러 장이면 한 장만
+        if r["dataset_id"] in seen:
+            continue
+        seen.add(r["dataset_id"])
+        res.append(r)
+        if len(res) >= SIMILAR_MAX:
+            break
+    return res
 
 
 def _count(xs):

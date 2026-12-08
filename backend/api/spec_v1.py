@@ -107,7 +107,7 @@ def _int(request, name, lo=None, hi=None, default=None):
 
 def _themes(conn):
     """주제 코드 ↔ 이름 (공통코드 THEME). 코드표에 없으면 이름을 코드로"""
-    rows = conn.execute("""SELECT v.cd code, v.cd_nm code_nm FROM hdp.cd v JOIN hdp.cd_group s USING (cd_group_sn)
+    rows = conn.execute("""SELECT v.cd code, v.cd_nm code_nm FROM hdp.com_cd v JOIN hdp.com_cd_group s USING (cd_group_sn)
                            WHERE s.cd_group_cd = 'THEME' AND (v.use_yn = 'Y')""").fetchall()
     return {r["code_nm"]: r["code"] for r in rows}
 
@@ -136,7 +136,7 @@ def _item(r):
 def _org_alias(conn, tokens):
     """검색어 단어 중 기관 줄임말 · 다른 이름 → {input, name} (첫 번째 하나)"""
     for t in tokens:
-        r = conn.execute("""SELECT o.inst_nm org_nm FROM hdp.inst_nm_list n JOIN hdp.inst o USING (inst_sn)
+        r = conn.execute("""SELECT o.inst_nm org_nm FROM hdp.com_inst_nm_list n JOIN hdp.com_inst o USING (inst_sn)
                             WHERE lower(n.inst_nm) = %s AND (n.srch_use_yn = 'Y') AND (o.use_yn = 'Y') AND n.inst_nm <> o.inst_nm LIMIT 1""", (t,)).fetchone()
         if r:
             return {"input": t, "name": r["org_nm"]}
@@ -172,7 +172,7 @@ def datasets_search(request: Request, conn=Depends(read_db)):
         with write_conn() as w:
             _event(w, "SEARCH", None, q[:500])
     try:
-        r = SR.search(conn, q, _list(request, "dataType"), topic, _list(request, "org"), y1, y2, None, sort, limit=100000)
+        r = SR.search(conn, q, _list(request, "dataType"), topic, _list(request, "org"), y1, y2, None, sort, limit=100000, similar=True)
     except Exception:  # noqa: BLE001 - 검색 함수 장애
         raise ApiError("ERR_SEARCH_UNAVAILABLE")
     nm2code = _themes(conn)
@@ -182,7 +182,8 @@ def datasets_search(request: Request, conn=Depends(read_db)):
     return ok(request, {
         "query": q,
         "normalized": {"tokens": tokens, "orgAlias": _org_alias(conn, tokens), "year": _year(tokens)},
-        "relaxed": bool(rx), "relaxType": None if not rx else {"끝말제거": "suffix", "일부일치": "or"}.get(rx["step"]),
+        "relaxed": bool(rx), "relaxType": None if not rx else {"일반어제외": "generic"}.get(rx["step"]),   # 12/8 V0015: 넓히기는 일반어 빼기 한 단계
+        "relaxedQuery": rx["used_q"] if rx else None,
         "total": r["total"], "page": page, "size": size, "sort": sort,
         "facets": {
             "dataType": [{"value": v, "count": n} for v, n in f["category"] if n],
@@ -190,6 +191,7 @@ def datasets_search(request: Request, conn=Depends(read_db)):
             "disease": [{"value": nm2code.get(v, v), "name": v, "count": n} for v, n in f["topic"] if n],
         },
         "items": [_item(x) for x in r["items"][(page - 1) * size: page * size]],
+        "similarItems": [{**_item(x), "similarity": x["sim"]} for x in r.get("similar") or []],   # 결과 5건 미만일 때 유사한 데이터셋 (기준값 이상 최대 50건, 화면은 5건 먼저) (12/8)
     })
 
 

@@ -157,7 +157,7 @@ def main():
     T.log(f"  → 이번 실행에 쓸 연결: {', '.join(sorted(alive))}")
     arts = json.loads((T.CACHE / "articles.json").read_text(encoding="utf-8"))
     db_ab = {r["k"]: (r["t"], r["ab"]) for r in conn.execute(
-        "SELECT src_idntf_no k, coalesce(ttl,'') t, coalesce(abst_cn,'') ab FROM hdp.ltrt WHERE src_cd='PUBMED'")}   # 12/4 v0.3 테이블
+        "SELECT src_idntf_no k, coalesce(ttl,'') t, coalesce(abst_cn,'') ab FROM hdp.rsch_ltrt WHERE src_cd='PUBMED'")}   # 12/4 v0.3 테이블
     # 데이터 설명: 검색식에 묶인 제공 전체(연도판은 하나로) + 메타데이터의 키워드·설명 + 검색식 규칙의 공식 이름·약어
     import re as _re
     doc = {}

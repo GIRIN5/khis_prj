@@ -18,11 +18,11 @@ COLS = {"request_type": "request_type_cd", "applicant_nm": "applicant_nm", "affi
 APPL_SQL = """SELECT a.aply_sn appl_id, a.aply_type_cd request_type, a.aplcnt_nm applicant_nm, a.ogdp_cn affiliation,
        a.ttl title, a.prps_cn purpose, a.rsch_design_sn design_id, a.cohrt_inq_sn cohort_query_id, a.pvsn_mth_cd provide_type, a.stts_cd status,
        a.sbmsn_dt submitted_at, a.reg_dt created_at, a.mdfcn_dt updated_at,
-       coalesce((SELECT array_agg(DISTINCT o.datst_sn) FROM hdp.aply_trgt i JOIN hdp.pvsn o USING (pvsn_sn)
+       coalesce((SELECT array_agg(DISTINCT o.datst_sn) FROM hdp.aply_trgt i JOIN hdp.mtdt_pvsn o USING (pvsn_sn)
                  WHERE i.aply_sn=a.aply_sn), '{}') meta_dataset_ids,
        coalesce((SELECT array_agg(DISTINCT i.datst_ver_sn) FROM hdp.aply_trgt i
                  WHERE i.aply_sn=a.aply_sn AND i.datst_ver_sn IS NOT NULL), '{}') meta_version_ids
-FROM hdp.utztn_aply a"""
+FROM hdp.aply_utztn_aply a"""
 
 
 def get(conn, appl_id):
@@ -36,7 +36,7 @@ def list_all(conn, where="TRUE", order="a.aply_sn DESC"):
 def _offering_of(conn, dataset_ids):
     """데이터셋 → 대표 제공(제공 코드 = 데이터셋 코드, 없으면 첫 제공)과 현재 버전"""
     return conn.execute("""SELECT DISTINCT ON (d.datst_sn) d.datst_sn dataset_id, o.pvsn_sn offering_id, d.now_ver_sn current_version_id
-                           FROM hdp.datst d JOIN hdp.pvsn o USING (datst_sn) WHERE d.datst_sn = ANY(%s)
+                           FROM hdp.mtdt_datst d JOIN hdp.mtdt_pvsn o USING (datst_sn) WHERE d.datst_sn = ANY(%s)
                            ORDER BY d.datst_sn, (o.pvsn_cd = d.datst_cd) DESC, o.pvsn_sn""",
                         (list(dataset_ids),)).fetchall()
 
@@ -52,7 +52,7 @@ def set_datasets(conn, appl_id, dataset_ids):
 def pin_versions(conn, appl_id):
     """제출: 신청 대상의 버전을 제출 시점 현재 버전으로 고정. 반환: 버전 목록"""
     conn.execute("""UPDATE hdp.aply_trgt i SET datst_ver_sn = d.now_ver_sn
-                    FROM hdp.pvsn o JOIN hdp.datst d USING (datst_sn)
+                    FROM hdp.mtdt_pvsn o JOIN hdp.mtdt_datst d USING (datst_sn)
                     WHERE o.pvsn_sn = i.pvsn_sn AND i.aply_sn=%s""", (appl_id,))
     return [r["v"] for r in conn.execute("SELECT DISTINCT datst_ver_sn v FROM hdp.aply_trgt "
                                          "WHERE aply_sn=%s AND datst_ver_sn IS NOT NULL", (appl_id,))]
@@ -64,7 +64,7 @@ def create(conn, vals: dict):
     cols.setdefault("status_cd", "작성중")
     cols["applicant_nm"] = cols.get("applicant_nm") or ""
     cols["title"] = cols.get("title") or ""
-    aid = conn.execute(f"INSERT INTO hdp.utztn_aply ({', '.join(cols)}) VALUES ({', '.join('%s' for _ in cols)}) "
+    aid = conn.execute(f"INSERT INTO hdp.aply_utztn_aply ({', '.join(cols)}) VALUES ({', '.join('%s' for _ in cols)}) "
                        "RETURNING aply_sn application_id", list(cols.values())).fetchone()["application_id"]
     set_datasets(conn, aid, ds)
     return aid
@@ -77,7 +77,7 @@ def update(conn, appl_id, sets: dict):
         if k in cols and cols[k] is None:
             cols[k] = ""
     if cols:
-        conn.execute(f"UPDATE hdp.utztn_aply SET {std.set_sql('aply.application', cols)}, mdfcn_dt=now() "
+        conn.execute(f"UPDATE hdp.aply_utztn_aply SET {std.set_sql('aply.application', cols)}, mdfcn_dt=now() "
                      "WHERE aply_sn=%s", [*cols.values(), appl_id])
     if ds is not None:
         set_datasets(conn, appl_id, [int(x) for x in ds])
@@ -133,7 +133,7 @@ def doc_save(conn, doc_id, sections=None, refs=None, ext_refs=None):
 
 
 def doc_delete(conn, doc_id):
-    conn.execute("DELETE FROM hdp.doc_mdfcn_hstry WHERE aply_doc_sn=%s", (doc_id,))
+    conn.execute("DELETE FROM hdp.aply_doc_mdfcn_hstry WHERE aply_doc_sn=%s", (doc_id,))
     conn.execute("DELETE FROM hdp.aply_doc WHERE aply_doc_sn=%s", (doc_id,))
 
 

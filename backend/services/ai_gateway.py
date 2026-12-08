@@ -42,10 +42,42 @@ def _key(ep) -> str:
     return (getattr(config, name, None) or os.getenv(name, "") or "").strip() if name else ""
 
 
+def _quota_info(r: httpx.Response) -> str:
+    """429 응답 본문에서 어떤 한도에 걸렸는지(quotaId · 한도값)와 다시 시도할 때까지의 시간만 뽑음 (12/8)
+    예: 'quota=EmbedContentRequestsPerDayPerProjectPerModel-FreeTier(1000) retry=34s'
+    본문을 앞 240자로 자르면 이 정보가 잘려서, 분당 한도인지 하루 한도인지 알 수 없었음"""
+    try:
+        details = (r.json().get("error") or {}).get("details") or []
+    except Exception:  # noqa: BLE001
+        return ""
+    quotas, retry = [], ""
+    for d in details:
+        t = d.get("@type", "")
+        if t.endswith("QuotaFailure"):
+            for v in d.get("violations") or []:
+                quotas.append(f"{v.get('quotaId', '?')}({v.get('quotaValue', '?')})")
+        elif t.endswith("RetryInfo"):
+            retry = d.get("retryDelay", "")
+    out = []
+    if quotas:
+        out.append("quota=" + ",".join(quotas))
+    if retry:
+        out.append("retry=" + retry)
+    return " ".join(out)
+
+
 def _raise_for(r: httpx.Response):
     if r.status_code >= 400:
+        q = _quota_info(r) if r.status_code == 429 else ""
         detail = r.text[:240].replace("\n", " ")
-        raise AIError(f"HTTP {r.status_code}: {detail}")
+        raise AIError(f"HTTP {r.status_code}: " + (f"[{q}] " if q else "") + detail)
+
+
+def quota_wait(msg: str):
+    """429 메시지 → (하루 한도인가, 기다릴 초). 하루 한도면 기다려도 소용없음"""
+    daily = bool(re.search(r"PerDay", msg or ""))
+    m = re.search(r"retry=(\d+(?:\.\d+)?)s", msg or "")
+    return daily, (int(float(m.group(1))) + 2 if m else 62)
 
 
 def clean_text(text: str) -> str:
@@ -86,19 +118,19 @@ def cosine(a, b):
 # DB 설계 v0.3 (ai 스키마) — 컬럼 이름은 바뀌었지만 코드·화면은 예전 이름(model_id·endpoint_id·status …)으로 읽도록 별칭
 EP_SQL = """SELECT mdl_lnkg_cd endpoint_id, splr_cd provider, mdl_nm model_name, mdl_knd_cd kind, url_addr base_url, cert_vrbl_nm key_env,
                    stts_cd status, vctr_dim_cnt dims, rmrk_cn note, last_chck_dt last_check_at, (last_chck_scs_yn = 'Y') last_check_ok, last_chck_rspns_ms last_check_ms, last_chck_rslt_cn last_check_msg, reg_dt created_at
-            FROM hdp.mdl_lnkg"""
+            FROM hdp.ai_mdl_lnkg"""
 MODEL_SQL = """SELECT task_mdl_cd model_id, mdl_nm model_nm, prps_cn purpose, aplcn_scp_cn area, mdl_type_cd model_type, ver_nm version,
-                      stts_cd status, lnkg_seq_list chain, clot_stng_cn params, expln_cn description, mdfcn_dt updated_at FROM hdp.task_mdl"""
+                      stts_cd status, lnkg_seq_list chain, clot_stng_cn params, expln_cn description, mdfcn_dt updated_at FROM hdp.ai_task_mdl"""
 CALL_SQL = """SELECT c.clot_sn call_id, c.task_mdl_cd model_id, c.mdl_lnkg_cd endpoint_id, e.splr_cd provider, e.mdl_nm model_name,
                      c.inpt_ltr_cnt input_chars, c.otpt_ltr_cnt output_chars, c.inpt_tkn_cnt tokens_in, c.otpt_tkn_cnt tokens_out, c.prcs_nocs item_cnt, c.rspns_hr_ms latency_ms, (c.scs_yn = 'Y') ok, c.err_cn error_msg,
                      c.lnkg_rnk fallback_rank, c.task_se_nm ref_type, c.task_trgt_sn ref_id, c.clot_dt created_at
-              FROM hdp.clot_log c LEFT JOIN hdp.mdl_lnkg e ON e.mdl_lnkg_cd = c.mdl_lnkg_cd"""
+              FROM hdp.ai_clot_log c LEFT JOIN hdp.ai_mdl_lnkg e ON e.mdl_lnkg_cd = c.mdl_lnkg_cd"""
 
 
 def log_call(conn, *, model_id, ep, input_chars, output_chars, latency_ms, ok, error_msg=None, tokens_in=None,
              tokens_out=None, item_cnt=None, fallback_rank=0, ref_type=None, ref_id=None):
     return conn.execute(
-        """INSERT INTO hdp.clot_log (task_mdl_cd, mdl_lnkg_cd, inpt_ltr_cnt, otpt_ltr_cnt,
+        """INSERT INTO hdp.ai_clot_log (task_mdl_cd, mdl_lnkg_cd, inpt_ltr_cnt, otpt_ltr_cnt,
            inpt_tkn_cnt, otpt_tkn_cnt, prcs_nocs, rspns_hr_ms, scs_yn, err_cn, lnkg_rnk, task_se_nm, task_trgt_sn)
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,CASE (%s)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END,%s,%s,%s,%s) RETURNING clot_sn call_id""",
         (model_id, ep["endpoint_id"], input_chars, output_chars, tokens_in,
@@ -507,6 +539,6 @@ def check_endpoint(conn, endpoint_id):
     ms = int((time.time() - t0) * 1000)
     log_call(conn, model_id=None, ep=ep, input_chars=0, output_chars=0, latency_ms=ms, ok=ok,
              error_msg=None if ok else msg, ref_type="연결점검")
-    conn.execute("""UPDATE hdp.mdl_lnkg SET last_chck_dt=now(), last_chck_scs_yn=CASE (%s)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END, last_chck_rspns_ms=%s,
+    conn.execute("""UPDATE hdp.ai_mdl_lnkg SET last_chck_dt=now(), last_chck_scs_yn=CASE (%s)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END, last_chck_rspns_ms=%s,
                     last_chck_rslt_cn=%s WHERE mdl_lnkg_cd=%s""", (ok, ms, msg, endpoint_id))
     return {"endpoint_id": endpoint_id, "ok": ok, "latency_ms": ms, "message": msg}

@@ -94,7 +94,7 @@ def search(q: str = "", category: str = "", topic: str = "", org: str = "", chan
         with write_conn() as w:            # 조회는 대기 DB, 이용 기록만 주 DB (A4 설명서 4쪽)
             _event(w, "SEARCH", None, q[:500])
     r = SR.search(conn, q, _split(category), _split(topic), _split(org), year_from, year_to, _split(apply_type), sort,
-                 limit=100000, channel=_split(channel))
+                 limit=100000, channel=_split(channel), similar=True)
     items = r["items"][(page - 1) * size: page * size]
     f = r["facets"]
     return {
@@ -102,6 +102,8 @@ def search(q: str = "", category: str = "", topic: str = "", org: str = "", chan
         "relaxed": None if not r.get("relax") else {"step": r["relax"]["step"], "used_query": r["relax"]["used_q"],
                                                     "message": r["relax"]["notice"]},
         "items": [_card(x) for x in items],
+        # 결과가 5건 미만일 때 따로 보여 줄 유사한 데이터셋 (의미검색, 기준값 이상 가까운 순 최대 50건 — 화면은 5건 먼저, 없으면 빈 목록 → 영역 숨김) — 12/8
+        "similar": [{**_card(x), "similarity": x["sim"]} for x in r.get("similar") or []],
         "facets": {"category": _facet(f["category"]), "topic": _facet(f["topic"]), "organization": _facet(f["org"]),
                    "channel": _facet(f["channel"]), "apply_type": _facet(f["access"])},
     }
@@ -123,9 +125,9 @@ def _full_meta(conn, d, v, stat, base_url):
     값이 없으면 values=[] 이고 empty_text 로 표시. 연계 인증키(ndi:pltfrmAccessToken)는 값을 절대 내보내지 않음"""
     have = {i["attr_code"]: i for g in v.get("groups") or [] for i in g["items"]}
     cat = conn.execute("""SELECT c.ctlg_sn catalog_id, c.ctlg_cd catalog_cd, c.up_ctlg_sn parent_catalog_id, c.ttl title, c.expln_cn description_txt, c.pblcn_inst_sn publisher_org_id, c.cnter_cd channel_cd, c.hmpg_url_addr homepage_url, c.lcn_nm license_txt, c.lang_cd language_cd, c.rgn_scp_nm spatial_txt, c.tpc_cd_group_sn theme_code_set_id, c.reg_dt created_at, c.mdfcn_dt updated_at, o.inst_nm org_nm, cs.cd_group_nm theme_set,
-                                 (SELECT count(DISTINCT x.datst_sn) FROM hdp.pvsn x WHERE x.ctlg_sn=c.ctlg_sn AND x.stts_cd='게시') n
-                          FROM hdp.ctlg c LEFT JOIN hdp.inst o ON o.inst_sn=c.pblcn_inst_sn
-                          LEFT JOIN hdp.cd_group cs ON cs.cd_group_sn=c.tpc_cd_group_sn WHERE c.ctlg_sn=%s""",
+                                 (SELECT count(DISTINCT x.datst_sn) FROM hdp.mtdt_pvsn x WHERE x.ctlg_sn=c.ctlg_sn AND x.stts_cd='게시') n
+                          FROM hdp.mtdt_ctlg c LEFT JOIN hdp.com_inst o ON o.inst_sn=c.pblcn_inst_sn
+                          LEFT JOIN hdp.com_cd_group cs ON cs.cd_group_sn=c.tpc_cd_group_sn WHERE c.ctlg_sn=%s""",
                        (v.get("catalog_id"),)).fetchone() or {}
     o, rec = v.get("offering") or {}, v.get("record") or {}
     day = lambda x: str(x)[:10] if x else None  # noqa: E731
@@ -226,7 +228,7 @@ def _meta_val(groups, code):
 # ------------------------------------------------------------------ API-02 상세
 @router.get("/datasets/{dataset_id}")
 def detail(dataset_id: int, offering_id: int | None = None, version_id: int | None = None, conn=Depends(read_db)):
-    d = conn.execute("SELECT datst_sn dataset_id, datst_cd dataset_cd, up_datst_sn parent_dataset_id, datst_knd_cd dataset_kind_cd, datst_se_cd category_cd, datst_type_cd dataset_type_cd, oper_stts_cd lifecycle_cd, now_ver_sn current_version_id, sou_lnkg_nm lv3_source_ref, reg_dt created_at, rgtr_id created_by FROM hdp.datst WHERE datst_sn=%s AND oper_stts_cd='운영'", (dataset_id,)).fetchone()
+    d = conn.execute("SELECT datst_sn dataset_id, datst_cd dataset_cd, up_datst_sn parent_dataset_id, datst_knd_cd dataset_kind_cd, datst_se_cd category_cd, datst_type_cd dataset_type_cd, oper_stts_cd lifecycle_cd, now_ver_sn current_version_id, sou_lnkg_nm lv3_source_ref, reg_dt created_at, rgtr_id created_by FROM hdp.mtdt_datst WHERE datst_sn=%s AND oper_stts_cd='운영'", (dataset_id,)).fetchone()
     if not d or not d["current_version_id"]:
         raise HTTPException(404, "데이터셋을 찾을 수 없습니다")
     v = M.version_detail(conn, version_id or d["current_version_id"], offering_id=offering_id)
@@ -243,7 +245,7 @@ def detail(dataset_id: int, offering_id: int | None = None, version_id: int | No
     stat = conn.execute("""SELECT coalesce(sum(inq_cnt),0) view_cnt, coalesce(sum(aply_cnt),0) apply_cnt
                            FROM hdp.srch_doc WHERE datst_sn=%s""", (dataset_id,)).fetchone()
     pc = P.dataset_paper_counts(conn, dataset_id)
-    base_url = (conn.execute("SELECT hmpg_url_addr homepage_url FROM hdp.ctlg WHERE ctlg_sn=%s", (v.get("catalog_id"),)).fetchone() or {}).get("homepage_url")
+    base_url = (conn.execute("SELECT hmpg_url_addr homepage_url FROM hdp.mtdt_ctlg WHERE ctlg_sn=%s", (v.get("catalog_id"),)).fetchone() or {}).get("homepage_url")
     related = RL.related(conn, v["offering_id"]) if v.get("offering_id") else []     # 메타데이터가 비슷한 데이터 (12/3, 예전: 같은 기관)
     groups = _full_meta(conn, d, v, stat, base_url)
     return {
@@ -279,7 +281,7 @@ def detail(dataset_id: int, offering_id: int | None = None, version_id: int | No
         "version": {"version_id": v["dataset_version_id"], "seq": v["version_seq"], "status": v["status"],
                     "is_current": v["dataset_version_id"] == d["current_version_id"],
                     "list": conn.execute("""SELECT datst_ver_sn version_id, ver_seq seq, stts_cd status, aplcn_bgng_dt valid_from,
-                                            coalesce(mdfcn_dt, reg_dt) updated_at FROM hdp.datst_ver
+                                            coalesce(mdfcn_dt, reg_dt) updated_at FROM hdp.mtdt_datst_ver
                                             WHERE datst_sn=%s AND stts_cd IN ('적용','종료') ORDER BY ver_seq DESC""", (dataset_id,)).fetchall()},
         "papers": {"total": pc["total"], "reviewed": pc["checked"], "auto": pc["total"] - pc["checked"],
                    "items": P.dataset_papers(conn, dataset_id, limit=10)},
@@ -334,7 +336,7 @@ def _suggest_rows(conn):
         add(r["title"], "데이터명", r["n"])
     for r in conn.execute("""SELECT inst_nm org_nm, count(*) n FROM hdp.srch_doc WHERE inst_nm IS NOT NULL GROUP BY inst_nm"""):
         add(r["org_nm"], "기관", r["n"])
-    for r in conn.execute("""SELECT n.inst_nm org_nm, min(s.inst_nm) std, count(*) n FROM hdp.inst_nm_list n JOIN hdp.srch_doc s ON s.inst_sn = n.inst_sn
+    for r in conn.execute("""SELECT n.inst_nm org_nm, min(s.inst_nm) std, count(*) n FROM hdp.com_inst_nm_list n JOIN hdp.srch_doc s ON s.inst_sn = n.inst_sn
                              WHERE (n.srch_use_yn = 'Y') GROUP BY n.inst_nm"""):
         add(r["org_nm"], "기관", r["n"], r["std"] if r["std"] != r["org_nm"] else None)
     for r in conn.execute("""SELECT k, count(*) n FROM hdp.srch_doc, unnest(kywd_list) k GROUP BY k"""):
@@ -372,7 +374,7 @@ def stats(conn=Depends(read_db)):
                         FROM hdp.srch_doc""").fetchone()
     p = conn.execute(f"""SELECT count(DISTINCT dd.ltrt_sn) papers,
                                 count(DISTINCT dd.ltrt_sn) FILTER (WHERE dd.aprv_cd='승인' OR dd.jgmt_mnbd_cd='의정원') reviewed
-                         FROM hdp.datst_ltrt dd JOIN hdp.ltrt d USING (ltrt_sn)
+                         FROM hdp.rsch_datst_ltrt dd JOIN hdp.rsch_ltrt d USING (ltrt_sn)
                          WHERE dd.jgmt_cd='확인' AND coalesce(dd.aprv_cd,'') <> '반려' AND NOT (d.rcntt_yn = 'Y')""").fetchone()
     extra = conn.execute("SELECT count(DISTINCT datst_sn) uniq FROM hdp.srch_doc").fetchone()
     return {"datasets": s["datasets"], "by_provider_type": {"결합": s["combined"], "공통": s["common"]},
@@ -387,7 +389,7 @@ _AI_LABELS = ("대상", "연령 범위", "지역 범위", "주제", "보건의�
 
 def ai_facts(conn, dataset_id, offering_id=None):
     """AI 답변 설명을 채울 사실 묶음 — 상세 화면 '주요 항목'과 같은 값에서 연락처 · URL을 뺀 것. 조회수는 올리지 않음"""
-    d = conn.execute("SELECT datst_sn dataset_id, datst_cd dataset_cd, up_datst_sn parent_dataset_id, datst_knd_cd dataset_kind_cd, datst_se_cd category_cd, datst_type_cd dataset_type_cd, oper_stts_cd lifecycle_cd, now_ver_sn current_version_id, sou_lnkg_nm lv3_source_ref, reg_dt created_at, rgtr_id created_by FROM hdp.datst WHERE datst_sn=%s AND oper_stts_cd='운영'", (dataset_id,)).fetchone()
+    d = conn.execute("SELECT datst_sn dataset_id, datst_cd dataset_cd, up_datst_sn parent_dataset_id, datst_knd_cd dataset_kind_cd, datst_se_cd category_cd, datst_type_cd dataset_type_cd, oper_stts_cd lifecycle_cd, now_ver_sn current_version_id, sou_lnkg_nm lv3_source_ref, reg_dt created_at, rgtr_id created_by FROM hdp.mtdt_datst WHERE datst_sn=%s AND oper_stts_cd='운영'", (dataset_id,)).fetchone()
     if not d or not d["current_version_id"]:
         return ""
     v = M.version_detail(conn, d["current_version_id"], offering_id=offering_id)

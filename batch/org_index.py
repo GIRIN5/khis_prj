@@ -170,7 +170,7 @@ def sync(c, data, apply=False, who="공식 기관 목록 적재"):
     n = Counter()
     renamed = []
     for src, (f, rows) in data.items():
-        have = {r["src_key"]: r for r in c.execute("SELECT ofcl_inst_sn registry_id, src_cd, src_idntf_no src_key, ofcl_nm official_nm, whol_nm full_nm, up_inst_nm parent_nm, rgn_nm region_nm, knd_nm kind_nm, to_date(crt_ymd, 'YYYYMMDD') open_dt, to_date(abl_ymd, 'YYYYMMDD') close_dt, bfr_src_idntf_no prev_src_key, bss_url_addr basis_url, crtr_file_nm basis_file_nm, (now_yn = 'Y') is_current, to_date(frst_idnty_ymd, 'YYYYMMDD') first_seen_dt, to_date(last_idnty_ymd, 'YYYYMMDD') last_seen_dt, mdfcn_dt updated_at FROM hdp.ofcl_inst_list WHERE src_cd=%s", (src,)).fetchall()}
+        have = {r["src_key"]: r for r in c.execute("SELECT ofcl_inst_sn registry_id, src_cd, src_idntf_no src_key, ofcl_nm official_nm, whol_nm full_nm, up_inst_nm parent_nm, rgn_nm region_nm, knd_nm kind_nm, to_date(crt_ymd, 'YYYYMMDD') open_dt, to_date(abl_ymd, 'YYYYMMDD') close_dt, bfr_src_idntf_no prev_src_key, bss_url_addr basis_url, crtr_file_nm basis_file_nm, (now_yn = 'Y') is_current, to_date(frst_idnty_ymd, 'YYYYMMDD') first_seen_dt, to_date(last_idnty_ymd, 'YYYYMMDD') last_seen_dt, mdfcn_dt updated_at FROM hdp.com_ofcl_inst_list WHERE src_cd=%s", (src,)).fetchall()}
         seen = set()
         for r in rows:
             if r["src_key"] in seen:
@@ -179,16 +179,16 @@ def sync(c, data, apply=False, who="공식 기관 목록 적재"):
             old = have.get(r["src_key"])
             vals = {k: r.get(k) for k in COLS}
             if not old:
-                c.execute(f"""INSERT INTO hdp.ofcl_inst_list (src_cd, src_idntf_no, {std.insert_sql('cmm.org_registry', COLS)[0]}, frst_idnty_ymd, last_idnty_ymd)
+                c.execute(f"""INSERT INTO hdp.com_ofcl_inst_list (src_cd, src_idntf_no, {std.insert_sql('cmm.org_registry', COLS)[0]}, frst_idnty_ymd, last_idnty_ymd)
                               VALUES (%s,%s,{std.insert_sql('cmm.org_registry', COLS)[1]},to_char((%s)::date, 'YYYYMMDD'),to_char((%s)::date, 'YYYYMMDD'))""", (src, r["src_key"], *vals.values(), today, today))
                 n[f"{src} 추가"] += 1; continue
             diff = {k: v for k, v in vals.items() if k not in ("basis_file_nm",) and (str(old[k]) if old[k] is not None else None) != (str(v) if v is not None else None)}
-            c.execute(f"""UPDATE hdp.ofcl_inst_list SET {std.set_sql('cmm.org_registry', COLS)}, last_idnty_ymd=to_char((%s)::date, 'YYYYMMDD'),
+            c.execute(f"""UPDATE hdp.com_ofcl_inst_list SET {std.set_sql('cmm.org_registry', COLS)}, last_idnty_ymd=to_char((%s)::date, 'YYYYMMDD'),
                           mdfcn_dt = CASE WHEN %s THEN now() ELSE mdfcn_dt END WHERE ofcl_inst_sn=%s""",
                       (*vals.values(), today, bool(diff), old["registry_id"]))
             if diff:
                 n[f"{src} 바뀜"] += 1
-                c.execute("""INSERT INTO hdp.chg_hstry (trgt_tbl_nm, trgt_sn, artcl_nm, chg_se_cd, chg_bfr_cn, chg_aftr_cn, chg_rsn_cn, chnrg_id)
+                c.execute("""INSERT INTO hdp.com_chg_hstry (trgt_tbl_nm, trgt_sn, artcl_nm, chg_se_cd, chg_bfr_cn, chg_aftr_cn, chg_rsn_cn, chnrg_id)
                              VALUES ('cmm.org_registry', %s, %s, '수정', %s, %s, %s, %s)""",
                           (old["registry_id"], ",".join(diff), Jsonb({k: str(old[k]) if old[k] is not None else None for k in diff}),
                            Jsonb({k: str(v) if v is not None else None for k, v in diff.items()}), f"공식 자료 갱신 ({f.name})", who))
@@ -198,18 +198,18 @@ def sync(c, data, apply=False, who="공식 기관 목록 적재"):
                 n[f"{src} 그대로"] += 1
         gone = [k for k, v in have.items() if k not in seen and v["is_current"]]
         if gone:
-            c.execute("UPDATE hdp.ofcl_inst_list SET now_yn=CASE (FALSE)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END, mdfcn_dt=now() WHERE src_cd=%s AND src_idntf_no = ANY(%s)", (src, gone))
+            c.execute("UPDATE hdp.com_ofcl_inst_list SET now_yn=CASE (FALSE)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END, mdfcn_dt=now() WHERE src_cd=%s AND src_idntf_no = ANY(%s)", (src, gone))
             n[f"{src} 이번 자료에 없음 → 현재 목록 아님"] += len(gone)
     # 공식 이름이 바뀐 기록을 쓰는 기관 → 이름 표 맞춤 (화면 이름은 그대로)
     for src, code, old_nm, new_nm in renamed:
-        for o in c.execute("SELECT inst_sn org_id, inst_nm org_nm FROM hdp.inst WHERE ofcl_src_cd=%s AND ofcl_src_idntf_no=%s", (src, code)).fetchall():
-            c.execute("UPDATE hdp.inst_nm_list SET nm_type_cd = CASE WHEN inst_nm = %s THEN '표기' ELSE '옛이름' END WHERE inst_sn=%s AND inst_nm=%s",
+        for o in c.execute("SELECT inst_sn org_id, inst_nm org_nm FROM hdp.com_inst WHERE ofcl_src_cd=%s AND ofcl_src_idntf_no=%s", (src, code)).fetchall():
+            c.execute("UPDATE hdp.com_inst_nm_list SET nm_type_cd = CASE WHEN inst_nm = %s THEN '표기' ELSE '옛이름' END WHERE inst_sn=%s AND inst_nm=%s",
                       (o["org_nm"], o["org_id"], old_nm))
-            other = c.execute("SELECT inst_sn org_id FROM hdp.inst_nm_list WHERE inst_nm=%s", (new_nm,)).fetchone()
+            other = c.execute("SELECT inst_sn org_id FROM hdp.com_inst_nm_list WHERE inst_nm=%s", (new_nm,)).fetchone()
             if not other:
-                c.execute("INSERT INTO hdp.inst_nm_list (inst_sn, inst_nm, nm_type_cd, srch_use_yn) VALUES (%s,%s,'공식',CASE (TRUE)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END)", (o["org_id"], new_nm))
+                c.execute("INSERT INTO hdp.com_inst_nm_list (inst_sn, inst_nm, nm_type_cd, srch_use_yn) VALUES (%s,%s,'공식',CASE (TRUE)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END)", (o["org_id"], new_nm))
             elif other["org_id"] == o["org_id"]:
-                c.execute("UPDATE hdp.inst_nm_list SET nm_type_cd='공식' WHERE inst_nm=%s", (new_nm,))
+                c.execute("UPDATE hdp.com_inst_nm_list SET nm_type_cd='공식' WHERE inst_nm=%s", (new_nm,))
             else:
                 print(f"  ! 새 공식 이름 '{new_nm}' 은 다른 기관(#{other['org_id']})이 쓰는 이름 — 기관 관리에서 확인")
             print(f"  공식 이름 바뀜: {o['org_nm']}(#{o['org_id']}) · '{old_nm}' → '{new_nm}'")
@@ -230,7 +230,7 @@ def main(apply=False):
         else:
             print(f"■ {src:<4} 파일 없음 — 이번에 건드리지 않음 ({FILES[src]})")
     with psycopg.connect(config.portal_dsn(), row_factory=dict_row) as c:
-        if not c.execute("SELECT to_regclass('hdp.ofcl_inst_list') t").fetchone()["t"]:
+        if not c.execute("SELECT to_regclass('hdp.com_ofcl_inst_list') t").fetchone()["t"]:
             print("! cmm.org_registry 가 없음 → 먼저  python -m batch.db_migrate up  (V0004)"); return
         n, _ = sync(c, data, apply)
         for k, v in n.items():
@@ -239,8 +239,8 @@ def main(apply=False):
             c.rollback(); print("■ 미리 보기 (DB 변경 없음 — 반영하려면 --apply)")
         else:
             c.commit(); print("■ 반영 완료")
-            bad = c.execute("""SELECT o.inst_sn org_id, o.inst_nm org_nm, o.ofcl_src_cd official_src_cd, o.ofcl_src_idntf_no official_src_key FROM hdp.inst o
-                               WHERE o.ofcl_src_idntf_no IS NOT NULL AND NOT EXISTS (SELECT 1 FROM hdp.ofcl_inst_list g
+            bad = c.execute("""SELECT o.inst_sn org_id, o.inst_nm org_nm, o.ofcl_src_cd official_src_cd, o.ofcl_src_idntf_no official_src_key FROM hdp.com_inst o
+                               WHERE o.ofcl_src_idntf_no IS NOT NULL AND NOT EXISTS (SELECT 1 FROM hdp.com_ofcl_inst_list g
                                      WHERE g.src_cd = o.ofcl_src_cd AND g.src_idntf_no = o.ofcl_src_idntf_no)""").fetchall()
             if bad:
                 print(f"  ! 공식 목록에 없는 코드를 가리키는 기관 {len(bad)}곳 — 기관 관리에서 다시 확정 필요 (연결 검사 보류)")

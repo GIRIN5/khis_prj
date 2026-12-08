@@ -79,7 +79,7 @@ def main():
     conn = psycopg.connect(config.portal_dsn(), row_factory=dict_row, autocommit=True)
     links = conn.execute("""SELECT dd.datst_sn dataset_id, dd.ltrt_sn document_id, sq.srch_cnd_cd query_cd, sq.rul_inpt_cn spec_json, dd.jgmt_rsn_cn judge_reason_txt, d.ttl title, d.eng_ttl title_en, d.src_idntf_no source_key, d.src_cd source_cd,
                                    a.title k_title, a.title_en k_title_en, a.abstract k_abs, a.abstract_en k_abs_en, d.abst_cn abstract_txt
-                            FROM hdp.datst_ltrt dd JOIN hdp.srch_cnd sq USING (srch_cnd_sn) JOIN hdp.ltrt d USING (ltrt_sn)
+                            FROM hdp.rsch_datst_ltrt dd JOIN hdp.rsch_srch_cnd sq USING (srch_cnd_sn) JOIN hdp.rsch_ltrt d USING (ltrt_sn)
                             LEFT JOIN kci.kci_article a ON a.article_id = coalesce(CASE WHEN d.src_cd = 'KCI' THEN d.src_idntf_no END,
                                  (SELECT substr(k, 5) FROM unnest(d.etc_src_idntf_no_list) k WHERE k LIKE 'KCI:%%' LIMIT 1))
                             WHERE dd.memo_cn = %s AND dd.jgmt_cd = '미검수' AND dd.jgmt_mnbd_cd IS NULL
@@ -99,7 +99,7 @@ def main():
             if not v or v[0] not in ("확인", "제외", "보류"):
                 n["AI 판정 없음 (그대로 미검수)"] += len(rows); continue
             for r in rows:
-                conn.execute("""UPDATE hdp.datst_ltrt SET jgmt_cd = %s, jgmt_mnbd_cd = 'AI', jgmt_rsn_cn = '규칙 검토 → AI 판정',
+                conn.execute("""UPDATE hdp.rsch_datst_ltrt SET jgmt_cd = %s, jgmt_mnbd_cd = 'AI', jgmt_rsn_cn = '규칙 검토 → AI 판정',
                                        bss_cn = %s, jgmt_mdl_nm = %s, jgmt_dt = now()
                                 WHERE datst_sn = %s AND ltrt_sn = %s AND jgmt_cd = '미검수' AND jgmt_mnbd_cd IS NULL""",
                              (v[0], v[1] or None, (v[2] or "")[:100] or None, r["dataset_id"], r["document_id"]))

@@ -25,14 +25,14 @@ CONCEPT_SQL = """SELECT c.cd::bigint concept_id, c.cd_nm concept_name, coalesce(
        c.dmn_cd domain_id, NULL::text vocabulary_id, c.jgmt_word_list[1] concept_code, c.unit_nm unit,
        CASE WHEN (c.bndl_yn = 'Y') THEN '계열' ELSE '개별' END concept_class, coalesce(c.jgmt_word_list, '{}') source_codes,
        coalesce(c.synm_list, '{}') synonyms, c.cd_sn code_value_id, c.up_cd_sn parent_code_value_id
-FROM hdp.cd c JOIN hdp.cd_group s ON s.cd_group_sn = c.cd_group_sn AND s.cd_group_cd = 'OMOP_CONCEPT'"""
+FROM hdp.com_cd c JOIN hdp.com_cd_group s ON s.cd_group_sn = c.cd_group_sn AND s.cd_group_cd = 'OMOP_CONCEPT'"""
 
 
 def ancestors(conn):
     """(상위, 하위, 단계) 전체 — 자기 자신은 단계 0. v0.2 tb_concept_ancestor 와 같은 모양"""
     return conn.execute("""WITH RECURSIVE c AS (
-                             SELECT v.cd_sn id, v.up_cd_sn pid, v.cd::bigint cid FROM hdp.cd v
-                             JOIN hdp.cd_group s ON s.cd_group_sn = v.cd_group_sn AND s.cd_group_cd = 'OMOP_CONCEPT'),
+                             SELECT v.cd_sn id, v.up_cd_sn pid, v.cd::bigint cid FROM hdp.com_cd v
+                             JOIN hdp.com_cd_group s ON s.cd_group_sn = v.cd_group_sn AND s.cd_group_cd = 'OMOP_CONCEPT'),
                            a AS (SELECT id, id did, cid a, cid d, 0 levels FROM c
                                  UNION ALL SELECT p.id, a.did, p.cid, a.d, a.levels + 1 FROM a JOIN c x ON x.id = a.id JOIN c p ON p.id = x.pid)
                            SELECT a ancestor_concept_id, d descendant_concept_id, levels FROM a""").fetchall()

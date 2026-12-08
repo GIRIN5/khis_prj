@@ -249,7 +249,7 @@ def kd_queries(conn):
     # 12/4 — v0.3 테이블로 고침 (예전 rsch.pub_query → rsch.search_query 작성 주체 '의정원', 데이터셋은 배열 칸)
     rows = conn.execute("""SELECT q.srch_cnd_cn query_txt, min(q.srch_cnd_sn) qid, max(q.srch_nocs) hit, array_agg(DISTINCT x.ds) ds,
                                   array_agg(DISTINCT o.pvsn_cd ORDER BY o.pvsn_cd) offs
-                           FROM hdp.srch_cnd q CROSS JOIN unnest(q.datst_sn_list) x(ds) JOIN hdp.pvsn o ON o.datst_sn = x.ds
+                           FROM hdp.rsch_srch_cnd q CROSS JOIN unnest(q.datst_sn_list) x(ds) JOIN hdp.mtdt_pvsn o ON o.datst_sn = x.ds
                            WHERE q.wrt_mnbd_cd = '의정원' AND q.src_cd = 'PUBMED' GROUP BY q.srch_cnd_cn ORDER BY 2""").fetchall()
     return [dict(code=f"KD{i:02d}", term=r["query_txt"], hit=r["hit"], ds=set(r["ds"]), offs=r["offs"]) for i, r in enumerate(rows, 1)]
 
@@ -317,8 +317,8 @@ def ai_cache(conn, set_cd="v2c"):
         return json.loads(f.read_text(encoding="utf-8"))
     out = {}
     for r in conn.execute("""SELECT q.srch_cnd_cd query_cd, d.src_idntf_no source_key, dd.jgmt_cd verdict_cd, dd.bss_cn evidence_txt, dd.jgmt_mdl_nm judge_model_nm
-                               FROM hdp.datst_ltrt dd JOIN hdp.ltrt d USING (ltrt_sn)
-                               JOIN hdp.srch_cnd q ON q.srch_cnd_sn = dd.srch_cnd_sn
+                               FROM hdp.rsch_datst_ltrt dd JOIN hdp.rsch_ltrt d USING (ltrt_sn)
+                               JOIN hdp.rsch_srch_cnd q ON q.srch_cnd_sn = dd.srch_cnd_sn
                               WHERE dd.jgmt_mnbd_cd = 'AI' AND q.srch_cnd_bndl_cd = %s AND d.src_cd = 'PUBMED'""", (set_cd,)):
         r = list(r.values()) if isinstance(r, dict) else list(r)
         out.setdefault(f"{r[0]}|{r[1]}", [r[2], r[3] or "", r[4] or ""])
@@ -392,16 +392,16 @@ def compare(hits, arts, info, kd=None, conn=None, save=True, prev=None, rule_log
             for d in k["ds"]:
                 ds_from[d] = max(ds_from[d], 2025)
     yr = lambda p: int(arts.get(p, {}).get("year") or 0) or YEAR_TO  # noqa: E731
-    off2ds = {r["offering_cd"]: r["dataset_id"] for r in conn.execute("SELECT pvsn_cd offering_cd, datst_sn dataset_id FROM hdp.pvsn")}
+    off2ds = {r["offering_cd"]: r["dataset_id"] for r in conn.execute("SELECT pvsn_cd offering_cd, datst_sn dataset_id FROM hdp.mtdt_pvsn")}
     ds_name = {r["dataset_id"]: r["nm"] for r in conn.execute(
-        """SELECT d.datst_sn dataset_id, coalesce(s.title, d.datst_cd) || ' (' || coalesce(s.org_nm,'') || ')' nm FROM hdp.datst d
+        """SELECT d.datst_sn dataset_id, coalesce(s.title, d.datst_cd) || ' (' || coalesce(s.org_nm,'') || ')' nm FROM hdp.mtdt_datst d
            LEFT JOIN LATERAL (SELECT ttl title, inst_nm org_nm FROM hdp.srch_doc x WHERE x.datst_sn=d.datst_sn ORDER BY pvsn_sn LIMIT 1) s ON TRUE""")}
     ds_cds = defaultdict(list)
     for cd, d in off2ds.items():
         ds_cds[d].append(cd)
     # 의정원 판정 (같은 기간만)
-    key = conn.execute("""SELECT dp.datst_sn dataset_id, p.src_idntf_no pmid, dp.jgmt_cd verdict_cd, p.ttl title, (p.pblcn_yr)::int pub_yr FROM hdp.datst_ltrt dp
-                          JOIN hdp.ltrt p USING (ltrt_sn) WHERE p.src_cd='PUBMED' AND dp.jgmt_mnbd_cd = '의정원'""").fetchall()
+    key = conn.execute("""SELECT dp.datst_sn dataset_id, p.src_idntf_no pmid, dp.jgmt_cd verdict_cd, p.ttl title, (p.pblcn_yr)::int pub_yr FROM hdp.rsch_datst_ltrt dp
+                          JOIN hdp.rsch_ltrt p USING (ltrt_sn) WHERE p.src_cd='PUBMED' AND dp.jgmt_mnbd_cd = '의정원'""").fetchall()
     theirs = {(r["dataset_id"], r["pmid"]) for r in key if r["verdict_cd"] == "확인" and (r["pub_yr"] or 0) >= ds_from[r["dataset_id"]]}
     verdict = {(r["dataset_id"], r["pmid"]): r["verdict_cd"] for r in key}
     their_title = {r["pmid"]: (r["title"], r["pub_yr"]) for r in key}

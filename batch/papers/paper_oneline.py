@@ -49,15 +49,15 @@ DRY, ALL, REDO = "--dry" in ARGS, "--all" in ARGS, "--redo" in ARGS
 LIMIT, WORKERS = int(opt("--limit", 0) or 0), int(opt("--workers", 4))
 
 def targets(c):
-    linked = """EXISTS (SELECT 1 FROM hdp.datst_ltrt dp WHERE dp.ltrt_sn = d.ltrt_sn
+    linked = """EXISTS (SELECT 1 FROM hdp.rsch_datst_ltrt dp WHERE dp.ltrt_sn = d.ltrt_sn
                 AND dp.jgmt_cd = '확인' AND coalesce(dp.aprv_cd,'') <> '반려')"""
     where = ["NOT (d.rcntt_yn = 'Y')", "coalesce(d.abst_cn,'') <> ''"]
     if not ALL:
         where.append(linked)
     if not REDO and not DRY:
         where.append("d.smry_cn IS NULL")
-    sql = f"""SELECT d.ltrt_sn document_id, d.src_cd source_cd, d.ttl title, d.abst_cn abstract_txt FROM hdp.ltrt d WHERE {' AND '.join(where)}
-              ORDER BY (EXISTS (SELECT 1 FROM hdp.datst_ltrt dp WHERE dp.ltrt_sn = d.ltrt_sn AND dp.jgmt_cd = '확인'
+    sql = f"""SELECT d.ltrt_sn document_id, d.src_cd source_cd, d.ttl title, d.abst_cn abstract_txt FROM hdp.rsch_ltrt d WHERE {' AND '.join(where)}
+              ORDER BY (EXISTS (SELECT 1 FROM hdp.rsch_datst_ltrt dp WHERE dp.ltrt_sn = d.ltrt_sn AND dp.jgmt_cd = '확인'
                                 AND (dp.aprv_cd = '승인' OR dp.jgmt_mnbd_cd = '의정원'))) DESC,
                        ({linked}) DESC, to_date(d.pblcn_ymd, 'YYYYMMDD') DESC NULLS LAST, d.ltrt_sn DESC""" + (f" LIMIT {LIMIT}" if LIMIT else "")
     return c.execute(sql).fetchall()
@@ -130,7 +130,7 @@ def work(r):
                     return r, None, f"규칙 어긋남 — 저장 안 함 ({why})"
                 line, meta = line2, meta2
             if not DRY:
-                conn().execute("UPDATE hdp.ltrt SET smry_cn=%s, smry_mdl_nm=%s, smry_dt=now() WHERE ltrt_sn=%s",
+                conn().execute("UPDATE hdp.rsch_ltrt SET smry_cn=%s, smry_mdl_nm=%s, smry_dt=now() WHERE ltrt_sn=%s",
                                (line, (meta.get("model_name") or "").split("/")[-1][:100], r["document_id"]))
             return r, line, None
         except AIError as e:

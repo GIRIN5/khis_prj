@@ -17,7 +17,7 @@ def _split(v):
 
 
 def _event(conn, code, target, q=None):
-    conn.execute("INSERT INTO hdp.evt_log (evt_se_cd, evt_cd, trgt_cn, srwrd_cn) VALUES ('이용',%s,%s,%s)", (code, target, q))
+    conn.execute("INSERT INTO hdp.com_evt_log (evt_se_cd, evt_cd, trgt_cn, srwrd_cn) VALUES ('이용',%s,%s,%s)", (code, target, q))
 
 
 @router.get("/datasets/{dataset_id}/papers")
@@ -33,7 +33,7 @@ def code_set(code_set_id: int, conn=Depends(_db)):
 @router.post("/datasets/{dataset_id}/apply-click")
 def apply_click(dataset_id: int, offering_id: int | None = None, conn=Depends(_db)):
     oid = offering_id or M.main_offering(conn, dataset_id)
-    o = conn.execute("SELECT pvsn_cd offering_cd FROM hdp.pvsn WHERE pvsn_sn=%s", (oid,)).fetchone()
+    o = conn.execute("SELECT pvsn_cd offering_cd FROM hdp.mtdt_pvsn WHERE pvsn_sn=%s", (oid,)).fetchone()
     if o:
         _event(conn, "APPLY", o["offering_cd"])
         conn.execute("UPDATE hdp.srch_doc SET aply_cnt = aply_cnt + 1 WHERE pvsn_sn=%s", (oid,))
@@ -43,7 +43,7 @@ def apply_click(dataset_id: int, offering_id: int | None = None, conn=Depends(_d
 @router.get("/dcat/{dataset_id}")
 def dcat(dataset_id: int, offering_id: int | None = None, conn=Depends(_db)):
     """공개 메타데이터 (HealthDCAT-KR JSON-LD 형태, 현재 적용 버전). 제공(창구)은 dcat:distribution 으로"""
-    d = conn.execute("SELECT now_ver_sn current_version_id FROM hdp.datst WHERE datst_sn=%s", (dataset_id,)).fetchone()
+    d = conn.execute("SELECT now_ver_sn current_version_id FROM hdp.mtdt_datst WHERE datst_sn=%s", (dataset_id,)).fetchone()
     if not d:
         raise HTTPException(404)
     v = M.version_detail(conn, d["current_version_id"], offering_id=offering_id)

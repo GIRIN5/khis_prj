@@ -46,15 +46,15 @@ def headers():
 
 def targets(c, ids=None):
     if ids:
-        return c.execute("SELECT ltrt_sn document_id, src_cd source_cd, ttl title, abst_cn abstract_txt FROM hdp.ltrt WHERE ltrt_sn = ANY(%s)",
+        return c.execute("SELECT ltrt_sn document_id, src_cd source_cd, ttl title, abst_cn abstract_txt FROM hdp.rsch_ltrt WHERE ltrt_sn = ANY(%s)",
                          (ids,)).fetchall()
-    linked = """EXISTS (SELECT 1 FROM hdp.datst_ltrt dp WHERE dp.ltrt_sn = d.ltrt_sn
+    linked = """EXISTS (SELECT 1 FROM hdp.rsch_datst_ltrt dp WHERE dp.ltrt_sn = d.ltrt_sn
                 AND dp.jgmt_cd = '확인' AND coalesce(dp.aprv_cd,'') <> '반려')"""
     where = ["NOT (d.rcntt_yn = 'Y')", "coalesce(d.abst_cn,'') <> ''", linked]
     if not REDO and CMD != "test":
         where.append("d.smry_cn IS NULL")
-    sql = f"""SELECT d.ltrt_sn document_id, d.src_cd source_cd, d.ttl title, d.abst_cn abstract_txt FROM hdp.ltrt d WHERE {' AND '.join(where)}
-              ORDER BY (EXISTS (SELECT 1 FROM hdp.datst_ltrt dp WHERE dp.ltrt_sn = d.ltrt_sn AND dp.jgmt_cd = '확인'
+    sql = f"""SELECT d.ltrt_sn document_id, d.src_cd source_cd, d.ttl title, d.abst_cn abstract_txt FROM hdp.rsch_ltrt d WHERE {' AND '.join(where)}
+              ORDER BY (EXISTS (SELECT 1 FROM hdp.rsch_datst_ltrt dp WHERE dp.ltrt_sn = d.ltrt_sn AND dp.jgmt_cd = '확인'
                                 AND (dp.aprv_cd = '승인' OR dp.jgmt_mnbd_cd = '의정원'))) DESC,
                        to_date(d.pblcn_ymd, 'YYYYMMDD') DESC NULLS LAST, d.ltrt_sn DESC""" + (f" LIMIT {LIMIT}" if LIMIT else "")
     return c.execute(sql).fetchall()
@@ -88,7 +88,7 @@ def log_save(rows):
 
 
 def save(c, doc_id, line):
-    c.execute("UPDATE hdp.ltrt SET smry_cn=%s, smry_mdl_nm=%s, smry_dt=now() WHERE ltrt_sn=%s",
+    c.execute("UPDATE hdp.rsch_ltrt SET smry_cn=%s, smry_mdl_nm=%s, smry_dt=now() WHERE ltrt_sn=%s",
               (line, MODEL, doc_id))
 
 
@@ -217,7 +217,7 @@ def audit():
     audit --apply  어긋난 것은 요약을 비우고 다시 보낼 목록에 넣음 → 이어서 retry"""
     apply = "--apply" in sys.argv
     with psycopg.connect(config.portal_dsn(), row_factory=dict_row, autocommit=True) as c:
-        rows = c.execute("SELECT ltrt_sn document_id, smry_cn oneline_ko FROM hdp.ltrt WHERE smry_mdl_nm = %s", (MODEL,)).fetchall()
+        rows = c.execute("SELECT ltrt_sn document_id, smry_cn oneline_ko FROM hdp.rsch_ltrt WHERE smry_mdl_nm = %s", (MODEL,)).fetchall()
         cut = cut_docs()
         hit = [(r["document_id"], r["oneline_ko"], bad(r["oneline_ko"] or "") or ("끝까지 쓰지 못하고 잘림" if r["document_id"] in cut else None))
                for r in rows]
@@ -231,7 +231,7 @@ def audit():
         if apply and hit:
             retry = json.loads(RETRY.read_text(encoding="utf-8")) if RETRY.exists() else {}
             for d, line, w in hit:
-                c.execute("UPDATE hdp.ltrt SET smry_cn=NULL, smry_mdl_nm=NULL, smry_dt=NULL WHERE ltrt_sn=%s", (d,))
+                c.execute("UPDATE hdp.rsch_ltrt SET smry_cn=NULL, smry_mdl_nm=NULL, smry_dt=NULL WHERE ltrt_sn=%s", (d,))
                 retry[str(d)] = None                    # 엉뚱한 글을 보여 주며 고치라고 하면 오히려 따라 함 — 처음부터 다시
             RETRY.write_text(json.dumps(retry, ensure_ascii=False), encoding="utf-8")
             print(f"비움 {len(hit)}건 · 다시 보낼 것 {len(retry)}건 (python -m batch.papers.paper_oneline_claude retry)")
@@ -244,7 +244,7 @@ def sample():
     from openpyxl.styles import Alignment, Font, PatternFill
     n = int(ARGS[1]) if len(ARGS) > 1 and ARGS[1].isdigit() else 100
     with psycopg.connect(config.portal_dsn(), row_factory=dict_row) as c:
-        rows = c.execute("""SELECT ltrt_sn document_id, src_cd source_cd, ttl title, smry_cn oneline_ko, abst_cn abstract_txt FROM hdp.ltrt
+        rows = c.execute("""SELECT ltrt_sn document_id, src_cd source_cd, ttl title, smry_cn oneline_ko, abst_cn abstract_txt FROM hdp.rsch_ltrt
                              WHERE smry_mdl_nm = %s ORDER BY md5(ltrt_sn::text || 'oneline-sample') LIMIT %s""",
                          (MODEL, n)).fetchall()
     wb = Workbook()
@@ -277,10 +277,10 @@ def fix():
     with psycopg.connect(config.portal_dsn(), row_factory=dict_row, autocommit=True) as c:
         rows = c.execute("""
             SELECT d.ltrt_sn document_id, d.src_cd source_cd, d.ttl title, d.abst_cn abstract_txt, d.smry_mdl_nm oneline_model_nm
-              FROM hdp.ltrt d
+              FROM hdp.rsch_ltrt d
              WHERE NOT (d.rcntt_yn = 'Y') AND coalesce(d.abst_cn,'') <> ''
                AND (d.smry_cn IS NULL OR d.smry_mdl_nm IS DISTINCT FROM %s)
-               AND EXISTS (SELECT 1 FROM hdp.datst_ltrt dp WHERE dp.ltrt_sn = d.ltrt_sn
+               AND EXISTS (SELECT 1 FROM hdp.rsch_datst_ltrt dp WHERE dp.ltrt_sn = d.ltrt_sn
                            AND dp.jgmt_cd = '확인' AND coalesce(dp.aprv_cd,'') <> '반려')
              ORDER BY d.ltrt_sn""", (MODEL,)).fetchall()
         print(f"대상 {len(rows)}건{' · 저장함' if apply else ' · 미리보기(DB 안 씀)'}")
@@ -305,7 +305,7 @@ def fix():
                 print(f"    → {line if not why else '(저장 안 함) ' + why + (' : ' + line if line else '')}")
                 if apply:
                     if why:
-                        c.execute("UPDATE hdp.ltrt SET smry_cn=NULL, smry_mdl_nm=NULL, smry_dt=NULL WHERE ltrt_sn=%s",
+                        c.execute("UPDATE hdp.rsch_ltrt SET smry_cn=NULL, smry_mdl_nm=NULL, smry_dt=NULL WHERE ltrt_sn=%s",
                                   (r["document_id"],))
                         empty += 1
                     else:

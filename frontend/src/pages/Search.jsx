@@ -110,10 +110,38 @@ function DatasetResults({ q, query }) {
             {view === "table" ? <DatasetTable items={items} />
               : <div className="ds-list">{items.map((d) => <DatasetCard key={d.offering_id || d.dataset_id} d={d} />)}</div>}
             {r.total > items.length && <div className="row center mt"><Btn disabled={busy} onClick={more}>{busy ? "불러오는 중…" : `더 보기 (${items.length} / ${r.total})`}</Btn></div>}
-          </>) : <Empty title="조건에 맞는 데이터셋이 없습니다">검색어를 줄이거나 필터를 해제해 보세요. 항목(컬럼) 이름이라면 '항목 검색' 탭을, 논문·연구자라면 '연구정보' 탭을 써 보세요.</Empty>}
+            {r.similar?.length > 0 && <SimilarDatasets title="유사한 데이터셋" items={r.similar} />}
+          </>) : (<>
+            <Empty title={q ? `'${q}'와(과) 일치하는 데이터셋이 없습니다` : "조건에 맞는 데이터셋이 없습니다"}>검색어를 줄이거나 필터를 해제해 보세요.
+              {q && on("ai_search") && <div className="row center mt"><Btn size="sm" kind="navy" icon="sparkle" onClick={() => go(`/search?tab=ai&q=${encodeURIComponent(q)}`)}>대화형 AI 검색으로 물어보기</Btn></div>}</Empty>
+            {r.similar?.length > 0 && <SimilarDatasets title="유사한 데이터셋" items={r.similar} />}
+          </>)}
         </div>
       </div>
     </>
+  );
+}
+
+// 결과가 5건 미만일 때 백엔드가 붙여 주는 유사한 데이터셋 (의미검색, 유사도 기준값 이상) — 5건 먼저, 더 보기로 나머지. 본 결과와 따로 (12/8)
+function SimilarDatasets({ title, items }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? items : items.slice(0, 5);
+  return (
+    <div className="mt"><h3 className="sim-h">{title}</h3>
+      <div className="ds-list">{shown.map((x) => { const d = fromV1(x); return <DatasetCard key={d.offering_id || d.dataset_id} d={d} />; })}</div>
+      {!all && items.length > 5 && <div className="row center mt"><Btn onClick={() => setAll(true)}>유사한 데이터 더 보기 ({items.length - 5})</Btn></div>}
+    </div>
+  );
+}
+
+function SimilarPapers({ title, items, onAuthor }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? items : items.slice(0, 5);
+  return (
+    <div className="mt"><h3 className="sim-h">{title}</h3>
+      <div className="plist2">{shown.map((p) => <PaperCard key={p.pmid} p={p} onAuthor={onAuthor} />)}</div>
+      {!all && items.length > 5 && <div className="row center mt"><Btn onClick={() => setAll(true)}>유사한 논문 더 보기 ({items.length - 5})</Btn></div>}
+    </div>
   );
 }
 
@@ -157,11 +185,14 @@ function ResearchResults({ q }) {
       <div className="res-head"><h2>{q ? <><em>"{q}"</em> 연구정보</> : "최근 논문"}</h2>
         <span className="cnt">논문 <b>{r ? r.total.toLocaleString() : "…"}</b>편{r && r.total_kci > 0 && <span className="muted"> (PubMed {r.total_pubmed.toLocaleString()} · KCI {r.total_kci.toLocaleString()})</span>}<span className="muted"> · 이 포털 데이터로 연구했다고 판정된 논문</span></span>
         {r?.query_used && r.query_used !== q && <span className="mode">영문 검색어 "{r.query_used}"</span>}</div>
+      {r?.relax && <div className="relax-note">{r.relax.notice}</div>}
       <div className="dlayout">
         <div className="card">
           <h3>논문</h3>
           {!r ? <Empty><Spinner /> 검색 중…</Empty> : r.items.length ? <div className="plist2">{r.items.map((p) => <PaperCard key={p.pmid} p={p} onAuthor={setWho} />)}</div>
-            : <Empty title="검색 결과가 없습니다">이 포털 데이터로 연구했다고 판정된 논문 중에서 찾습니다. 낱말을 줄이거나 바꿔 검색해 보세요.</Empty>}
+            : <Empty title="검색 결과가 없습니다">이 포털 데이터로 연구했다고 판정된 논문 중에서 찾습니다. 낱말을 줄이거나 바꿔 검색해 보세요.
+                {q && on("ai_search") && <div className="row center mt"><Btn size="sm" kind="navy" icon="sparkle" onClick={() => go(`/search?tab=ai&q=${encodeURIComponent(q)}`)}>대화형 AI 검색으로 물어보기</Btn></div>}</Empty>}
+          {r?.similar?.length > 0 && <SimilarPapers title="유사한 논문" items={r.similar} onAuthor={setWho} />}
           {r && r.total > 20 && (
             <div className="row end mt"><Btn size="sm" disabled={!page} onClick={() => setPage(page - 1)}>이전</Btn>
               <span className="muted">{page + 1} / {Math.ceil(r.total / 20)}</span>
@@ -296,8 +327,10 @@ function AiTurn({ t }) {
   const datasets = r ? r.datasets.filter((d, i, a) => a.findIndex((x) => x.dataset_id === d.dataset_id) === i) : [];        // 같은 데이터셋 한 번만
   const openPaper = (id) => openPaperUrl(id);   // 12/1: 논문 상세 화면 대신 원문(PubMed · KCI) 새 창
   const ans = parseAnswer(t.a, datasets, r ? r.datasets : []);
-  const structured = ans.items.some((it) => it.ds);          // 근거 목록과 하나도 안 맞으면(형식이 어긋난 답) 원문 그대로
-  const rest = structured ? datasets.filter((d) => !ans.used.has(d.dataset_id)) : datasets;
+  const matched = ans.items.some((it) => it.ds);             // 근거 목록과 하나도 안 맞으면(형식이 어긋난 답) 원문 그대로
+  // 맞는 데이터셋이 없어 AI가 [요약]만 쓴 답(논문만 찾은 경우)도 요약으로 보여 줌 — 원문으로 두면 '[요약]' 표시와 '관련 연구:' 줄이 그대로 나와 아래 '관련 논문'과 겹침 (12/8)
+  const structured = matched || (!ans.items.length && !!ans.summary);
+  const rest = matched ? datasets.filter((d) => !ans.used.has(d.dataset_id)) : datasets;
   const caret = t.st === "streaming" && <span className="type-caret" />;
   return (
     <>
@@ -305,7 +338,9 @@ function AiTurn({ t }) {
       <div className="ai-a">
         <div className="who"><Icon n="sparkle" />AI 검색 도우미</div>
         <div className="bubble">
-          {!r ? <div className="muted"><Spinner ai /> 근거 데이터셋을 고르는 중…</div>
+          {!r ? (t.st === "error"      // 근거를 고르기 전에 실패하면(서버 오류 등) 계속 '고르는 중'으로 남지 않게 (12/8)
+              ? <div className="muted">검색을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요. ({(t.err || "").slice(0, 120)})</div>
+              : <div className="muted"><Spinner ai /> 근거 데이터셋을 고르는 중…</div>)
             : t.a ? (structured ? <>
                 {ans.summary && <div className="ai-sum">{ans.summary}</div>}
                 {ans.items.map((it, i) => (
@@ -321,7 +356,7 @@ function AiTurn({ t }) {
             : t.st === "error" ? <div className="muted">AI 연결 실패 - 아래 근거 목록만 보여 드립니다. ({(t.err || "").slice(0, 120)})</div>
             : <div className="muted"><Spinner ai /> 답변을 쓰는 중…</div>}
           {t.st === "error" && t.a && <div className="muted small">{t.err}</div>}
-          {r && rest.length > 0 && !structured && t.st !== "streaming" && <div className="ai-refs"><div className="rh">{structured ? `함께 찾은 데이터셋 ${rest.length}건` : `찾은 데이터셋 ${rest.length}건`}</div>
+          {r && rest.length > 0 && !matched && t.st !== "streaming" && <div className="ai-refs"><div className="rh">{`찾은 데이터셋 ${rest.length}건`}</div>
             <div className="ref-grid">{rest.map((d) => (
               <a key={d.dataset_id} className="ref-card" onClick={() => go(`/dataset/${d.dataset_id}`)}>
                 <b>{d.title}</b><span>{d.org_name}{d.temporal_start ? ` · ${d.temporal_start}~${d.temporal_end || ""}` : ""}</span></a>))}</div></div>}

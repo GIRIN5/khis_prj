@@ -161,14 +161,14 @@ def table_sig(ts):
 
 # ------------------------------------------------------------------ DB 도우미
 def attr_map(c):
-    return {r["attr_cd"]: r for r in c.execute("SELECT atrb_sn attribute_id, atrb_cd attr_cd, vl_type_cd value_type_cd, korn_nm label_ko FROM hdp.atrb").fetchall()}
+    return {r["attr_cd"]: r for r in c.execute("SELECT atrb_sn attribute_id, atrb_cd attr_cd, vl_type_cd value_type_cd, korn_nm label_ko FROM hdp.mtdt_atrb").fetchall()}
 
 
 def db_display(c, vid, aid, off):
     r = c.execute("""SELECT string_agg(coalesce(m.vl_cn, m.vl_cnt::text, o.inst_nm,
                             CASE WHEN to_date(m.vl_ymd, 'YYYYMMDD') IS NOT NULL THEN to_date(m.vl_ymd, 'YYYYMMDD')::text || ' ~ ' || coalesce(to_date(m.vl_end_ymd, 'YYYYMMDD')::text,'') END,
                             m.vl_url_addr, m.orgtxt_cn), ', ' ORDER BY m.vl_seq) v
-                     FROM hdp.mtdt_vl m LEFT JOIN hdp.inst o ON o.inst_sn = m.inst_sn
+                     FROM hdp.mtdt_vl m LEFT JOIN hdp.com_inst o ON o.inst_sn = m.inst_sn
                      WHERE m.datst_ver_sn=%s AND m.atrb_sn=%s
                        AND m.pvsn_sn IS NOT DISTINCT FROM (
                            SELECT x.pvsn_sn offering_id FROM hdp.mtdt_vl x WHERE x.datst_ver_sn=%s AND x.atrb_sn=%s
@@ -224,7 +224,7 @@ def org_of(ctx, name, ds):
     c = ctx["c"]
     oid = M.find_org(c, name)
     if oid:
-        std = c.execute("SELECT inst_nm org_nm FROM hdp.inst WHERE inst_sn=%s", (oid,)).fetchone()["org_nm"]
+        std = c.execute("SELECT inst_nm org_nm FROM hdp.com_inst WHERE inst_sn=%s", (oid,)).fetchone()["org_nm"]
         if std != name:
             ctx["org_std"][(name, std)].append(ds)
         return oid
@@ -232,7 +232,7 @@ def org_of(ctx, name, ds):
     near = orgs.find_key(c, name)                 # 띄어쓰기·법인 표기만 다른 이름 → 기존 기관 (표기는 별칭으로 남음)
     oid = M.ensure_org(c, name, user="엑셀 적재", source=f"의정원 엑셀 {ds}")
     if near:
-        std = c.execute("SELECT inst_nm org_nm FROM hdp.inst WHERE inst_sn=%s", (oid,)).fetchone()["org_nm"]
+        std = c.execute("SELECT inst_nm org_nm FROM hdp.com_inst WHERE inst_sn=%s", (oid,)).fetchone()["org_nm"]
         ctx["org_std"][(name, std)].append(ds)
         return oid
     ctx["org_new"][name].append(ds)               # 미확정 기관 — 관리자 › 기관 관리에서 확인
@@ -267,9 +267,9 @@ def write_values(c, vid, attr, off, vals, ctx, row, pref):
 
 
 def write_tables(c, vid, off, ts):
-    c.execute("DELETE FROM hdp.datst_tbl WHERE datst_ver_sn=%s AND pvsn_sn=%s AND dtl_level_cd='목록'", (vid, off))
+    c.execute("DELETE FROM hdp.mtdt_datst_tbl WHERE datst_ver_sn=%s AND pvsn_sn=%s AND dtl_level_cd='목록'", (vid, off))
     for i, t in enumerate(ts or [], 1):
-        c.execute("""INSERT INTO hdp.datst_tbl (datst_ver_sn, pvsn_sn, tbl_seq, tbl_eng_nm, tbl_korn_nm, dtl_level_cd,
+        c.execute("""INSERT INTO hdp.mtdt_datst_tbl (datst_ver_sn, pvsn_sn, tbl_seq, tbl_eng_nm, tbl_korn_nm, dtl_level_cd,
                      cmbn_pvsn_yn, sngl_pvsn_yn, bgng_yr, end_yr, expln_cn)
                      VALUES (%s,%s,%s,%s,%s,'목록',CASE (%s)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END,CASE (%s)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END,(%s)::text,(%s)::text,%s)
                      ON CONFLICT (datst_ver_sn, pvsn_sn, tbl_seq) DO UPDATE SET tbl_eng_nm=EXCLUDED.tbl_eng_nm,
@@ -307,8 +307,8 @@ def run(c, path, apply_):
     prev_rows, prev_tables = read_xlsx(prev_path) if prev_path.exists() else ([], {})
     prev = {r["데이터셋ID"]: r for r in prev_rows if r["데이터셋ID"]}
     A = attr_map(c)
-    guides = {r["guide_cd"] for r in c.execute("SELECT dtbk_cd guide_cd FROM hdp.dtbk").fetchall()}
-    cats = {r["catalog_cd"]: r["catalog_id"] for r in c.execute("SELECT ctlg_cd catalog_cd, ctlg_sn catalog_id FROM hdp.ctlg").fetchall()}
+    guides = {r["guide_cd"] for r in c.execute("SELECT dtbk_cd guide_cd FROM hdp.mtdt_dtbk").fetchall()}
+    cats = {r["catalog_cd"]: r["catalog_id"] for r in c.execute("SELECT ctlg_cd catalog_cd, ctlg_sn catalog_id FROM hdp.mtdt_ctlg").fetchall()}
     missing_attr = sorted({cd for cd in list(SIMPLE.values()) + ["DS_KEYWORD", "DS_TEMPORAL", "HDP_LAST_UPDATE", "DS_PUBLISHER_MANAGER"]
                            if cd not in A})
     ctx = dict(c=c, notes=[], org_new=_dd(), org_std=_dd(), doc=None, unsaved_ids=set())
@@ -317,11 +317,11 @@ def run(c, path, apply_):
 
     # 적재 묶음 · 원천 문서
     raw = Path(path).read_bytes()
-    batch = c.execute("""INSERT INTO hdp.load_bndl (load_nm, load_type_cd, sou_shp_cd, sou_row_cnt, stts_cd, rgtr_id)
+    batch = c.execute("""INSERT INTO hdp.mtdt_load_bndl (load_nm, load_type_cd, sou_shp_cd, sou_row_cnt, stts_cd, rgtr_id)
                          VALUES (%s,'갱신','목록',%s,'검증',%s) RETURNING load_sn batch_id""",
                       (f"의정원 목록 적재 {stamp} ({Path(path).name})", len(rows), WHO)).fetchone()["batch_id"]
     khis = M.find_org(c, "한국보건의료정보원")
-    ctx["doc"] = c.execute("""INSERT INTO hdp.sou_doc (load_sn, inst_sn, file_nm, file_hash_no, doc_frm_cd, doc_knd_cd, doc_yr, utlz_se_cd)
+    ctx["doc"] = c.execute("""INSERT INTO hdp.mtdt_sou_doc (load_sn, inst_sn, file_nm, file_hash_no, doc_frm_cd, doc_knd_cd, doc_yr, utlz_se_cd)
                               VALUES (%s,%s,%s,%s,'xlsx','목록',(%s)::text,'주원천')
                               ON CONFLICT (file_nm, file_hash_no) DO UPDATE SET load_sn=EXCLUDED.load_sn RETURNING sou_doc_sn source_doc_id""",
                            (batch, khis, Path(path).name, hashlib.sha256(raw).hexdigest(), date.today().year)).fetchone()["source_doc_id"]
@@ -349,7 +349,7 @@ def run(c, path, apply_):
                 rep["unsaved"].append((r["_row"], i, r["데이터명"], "V-02 중복 — 같은 ID의 첫 줄만 보류로 저장"))
                 continue
             seen_dup.add(i)
-        off = c.execute("""SELECT o.pvsn_sn offering_id, o.pvsn_cd offering_cd, o.datst_sn dataset_id, o.ctlg_sn catalog_id, o.pvsn_type_cd provider_type_cd, o.aply_mth_cd access_type_cd, o.acs_url_addr access_url, o.aply_cnter_nm apply_channel_nm, o.aply_prcdr_cn apply_txt, o.dfclt_cd difficulty_cd, o.dlbr_cn irb_txt, o.cst_cn cost_txt, o.lmt_cn restriction_txt, o.dtbk_cd guide_cd, o.stts_cd status_cd, o.hldof_rsn_cn hold_reason_txt, o.reg_dt created_at, o.rgtr_id created_by, o.mdfcn_dt updated_at, o.mdfr_id updated_by, d.now_ver_sn current_version_id, d.datst_cd dataset_cd FROM hdp.pvsn o JOIN hdp.datst d USING (datst_sn)
+        off = c.execute("""SELECT o.pvsn_sn offering_id, o.pvsn_cd offering_cd, o.datst_sn dataset_id, o.ctlg_sn catalog_id, o.pvsn_type_cd provider_type_cd, o.aply_mth_cd access_type_cd, o.acs_url_addr access_url, o.aply_cnter_nm apply_channel_nm, o.aply_prcdr_cn apply_txt, o.dfclt_cd difficulty_cd, o.dlbr_cn irb_txt, o.cst_cn cost_txt, o.lmt_cn restriction_txt, o.dtbk_cd guide_cd, o.stts_cd status_cd, o.hldof_rsn_cn hold_reason_txt, o.reg_dt created_at, o.rgtr_id created_by, o.mdfcn_dt updated_at, o.mdfr_id updated_by, d.now_ver_sn current_version_id, d.datst_cd dataset_cd FROM hdp.mtdt_pvsn o JOIN hdp.mtdt_datst d USING (datst_sn)
                            WHERE o.pvsn_cd=%s""", (i,)).fetchone()
         if off is None:
             new_row(c, r, tables.get(i), ctx, rep, undo, A, guides, cats, batch)
@@ -379,7 +379,7 @@ def run(c, path, apply_):
                     rep["changes"].append((i, "신청 링크", before["access_url"], u, "확인 필요" if before["access_url"] else ""))
         if after != before:
             sets = {k: v for k, v in after.items() if v != before[k]}
-            c.execute(f"UPDATE hdp.pvsn SET {std.set_sql('meta.offering', sets)}, mdfcn_dt=now(), mdfr_id=%s WHERE pvsn_sn=%s",
+            c.execute(f"UPDATE hdp.mtdt_pvsn SET {std.set_sql('meta.offering', sets)}, mdfcn_dt=now(), mdfr_id=%s WHERE pvsn_sn=%s",
                       [*sets.values(), WHO, off["offering_id"]])
             undo["offerings"].append(dict(offering_id=off["offering_id"], before={k: before[k] for k in sets}))
             M.audit(c, "offering", off["offering_id"], "상태변경" if set(sets) <= {"status_cd", "hold_reason_txt"} else "수정",
@@ -396,7 +396,7 @@ def run(c, path, apply_):
             continue
         # 바뀐 데이터셋만 새 버전
         dsid = off["dataset_id"]
-        busy = c.execute("""SELECT ver_seq version_no, stts_cd status_cd FROM hdp.datst_ver WHERE datst_sn=%s AND stts_cd IN ('작성','검증','승인','반려')""",
+        busy = c.execute("""SELECT ver_seq version_no, stts_cd status_cd FROM hdp.mtdt_datst_ver WHERE datst_sn=%s AND stts_cd IN ('작성','검증','승인','반려')""",
                          (dsid,)).fetchone()
         if busy:
             rep["skipped"].append((i, r["데이터명"], f"관리 화면에서 고치는 중인 버전(v{busy['version_no']} {busy['status_cd']})이 있어 값은 건너뜀"))
@@ -425,7 +425,7 @@ def run(c, path, apply_):
                         old and was and col in SIMPLE and old.get(col) and was != old.get(col)) else ""
                     rep["changes"].append((i, A[cd]["label_ko"], was, now, flag))
                 if cd == "DS_PUBLISHER_MANAGER" and vals and i == off["dataset_cd"]:
-                    c.execute("UPDATE hdp.datst_ver SET pvsn_inst_sn=%s WHERE datst_ver_sn=%s", (vals[0]["org_id"], vid))
+                    c.execute("UPDATE hdp.mtdt_datst_ver SET pvsn_inst_sn=%s WHERE datst_ver_sn=%s", (vals[0]["org_id"], vid))
         if tchg:
             write_tables(c, vid, off["offering_id"], tables.get(i))
             rep["changes"].append((i, "제공 테이블 목록", f"{len(prev_tables.get(i) or [])}개", f"{len(tables.get(i) or [])}개", ""))
@@ -433,9 +433,9 @@ def run(c, path, apply_):
     # 엑셀에서 빠진 ID → 종료 (직전 엑셀에 있던 것만)
     now_ids = set(ids)
     for i in sorted(set(prev) - now_ids):
-        o = c.execute("SELECT pvsn_sn offering_id, stts_cd status_cd FROM hdp.pvsn WHERE pvsn_cd=%s", (i,)).fetchone()
+        o = c.execute("SELECT pvsn_sn offering_id, stts_cd status_cd FROM hdp.mtdt_pvsn WHERE pvsn_cd=%s", (i,)).fetchone()
         if o and o["status_cd"] != "종료":
-            c.execute("UPDATE hdp.pvsn SET stts_cd='종료', mdfcn_dt=now(), mdfr_id=%s WHERE pvsn_sn=%s", (WHO, o["offering_id"]))
+            c.execute("UPDATE hdp.mtdt_pvsn SET stts_cd='종료', mdfcn_dt=now(), mdfr_id=%s WHERE pvsn_sn=%s", (WHO, o["offering_id"]))
             undo["offerings"].append(dict(offering_id=o["offering_id"], before={"status_cd": o["status_cd"]}))
             M.audit(c, "offering", o["offering_id"], "상태변경", before={"status_cd": o["status_cd"]}, after={"status_cd": "종료"},
                     user=WHO, reason=f"의정원 목록 적재 {stamp} — 새 엑셀에 없음")
@@ -443,15 +443,15 @@ def run(c, path, apply_):
 
     # 새 버전 적용 (이전 적용본은 종료로 남김)
     for x in undo["versions"]:
-        c.execute("""UPDATE hdp.datst_ver SET stts_cd='종료', aplcn_end_dt=now() WHERE datst_sn=%s AND stts_cd='적용'""",
+        c.execute("""UPDATE hdp.mtdt_datst_ver SET stts_cd='종료', aplcn_end_dt=now() WHERE datst_sn=%s AND stts_cd='적용'""",
                   (x["dataset_id"],))
-        c.execute("""UPDATE hdp.datst_ver SET stts_cd='적용', aplcn_bgng_dt=now(), load_sn=%s, mdfcn_dt=now(), mdfr_id=%s
+        c.execute("""UPDATE hdp.mtdt_datst_ver SET stts_cd='적용', aplcn_bgng_dt=now(), load_sn=%s, mdfcn_dt=now(), mdfr_id=%s
                      WHERE datst_ver_sn=%s""", (batch, WHO, x["new"]))
-        c.execute("UPDATE hdp.datst SET now_ver_sn=%s WHERE datst_sn=%s", (x["new"], x["dataset_id"]))
+        c.execute("UPDATE hdp.mtdt_datst SET now_ver_sn=%s WHERE datst_sn=%s", (x["new"], x["dataset_id"]))
 
     # ⑥ 건수 대조 (검색 문서 만들기 전 원본 테이블)
     saved = sorted(now_ids - ctx["unsaved_ids"])
-    db = c.execute("""SELECT stts_cd status_cd, pvsn_type_cd provider_type_cd, count(*) n FROM hdp.pvsn WHERE pvsn_cd = ANY(%s) GROUP BY 1,2""",
+    db = c.execute("""SELECT stts_cd status_cd, pvsn_type_cd provider_type_cd, count(*) n FROM hdp.mtdt_pvsn WHERE pvsn_cd = ANY(%s) GROUP BY 1,2""",
                    (saved,)).fetchall()
     st, pt_db = Counter(), Counter()
     for x in db:
@@ -470,13 +470,13 @@ def run(c, path, apply_):
     except M.SearchHold as e:
         hold = e
         run_ = None
-    pub = c.execute("SELECT count(*) n FROM hdp.pvsn WHERE stts_cd='게시'").fetchone()["n"]
+    pub = c.execute("SELECT count(*) n FROM hdp.mtdt_pvsn WHERE stts_cd='게시'").fetchone()["n"]
     sd = c.execute("SELECT count(*) n FROM hdp.srch_doc").fetchone()["n"]
     checks.append(("검색 문서 수 = 게시 수", pub, sd))
     ok = all(a == b for _, a, b in checks) and hold is None
 
     held = st["보류"]
-    c.execute("UPDATE hdp.load_bndl SET load_row_cnt=%s, hldof_row_cnt=%s, stts_cd=%s, rflt_dt=%s WHERE load_sn=%s",
+    c.execute("UPDATE hdp.mtdt_load_bndl SET load_row_cnt=%s, hldof_row_cnt=%s, stts_cd=%s, rflt_dt=%s WHERE load_sn=%s",
               (st["게시"], held, "적용" if ok else "반려", datetime.now() if ok else None, batch))
     LOAD_DIR.mkdir(parents=True, exist_ok=True)
     out = LOAD_DIR / f"{stamp}_적재결과서{'' if apply_ and ok else '.미리보기' if ok else '.중단'}.xlsx"
@@ -506,15 +506,15 @@ def new_row(c, r, ts, ctx, rep, undo, A, guides, cats, batch):
         ctx["unsaved_ids"].add(i)
         rep["unsaved"].append((r["_row"], i, r["데이터명"], f"새 ID인데 제공유형 '{r['제공유형']}'이 허용값이 아님"))
         return
-    did = c.execute("""INSERT INTO hdp.datst (datst_cd, datst_knd_cd, datst_se_cd, datst_type_cd, rgtr_id)
+    did = c.execute("""INSERT INTO hdp.mtdt_datst (datst_cd, datst_knd_cd, datst_se_cd, datst_type_cd, rgtr_id)
                        VALUES (%s,'단일',%s,%s,%s) RETURNING datst_sn dataset_id""", (i, catg, dtype(r["데이터명"]), WHO)).fetchone()["dataset_id"]
-    vid = c.execute("""INSERT INTO hdp.datst_ver (datst_sn, ver_seq, std_ver_sn, load_sn, pvsn_inst_sn, stts_cd, aplcn_bgng_dt,
+    vid = c.execute("""INSERT INTO hdp.mtdt_datst_ver (datst_sn, ver_seq, std_ver_sn, load_sn, pvsn_inst_sn, stts_cd, aplcn_bgng_dt,
                        chg_cn, rgtr_id, mdfr_id) VALUES (%s,1,%s,%s,%s,'적용',now(),'의정원 목록 적재 — 새 데이터셋',%s,%s)
                        RETURNING datst_ver_sn dataset_version_id""", (did, M.profile_id(c), batch, oid, WHO, WHO)).fetchone()["dataset_version_id"]
-    c.execute("UPDATE hdp.datst SET now_ver_sn=%s WHERE datst_sn=%s", (vid, did))
+    c.execute("UPDATE hdp.mtdt_datst SET now_ver_sn=%s WHERE datst_sn=%s", (vid, did))
     f = offering_fields(r, guides)
     st = "보류" if r["_hold"] else "게시"
-    off = c.execute("""INSERT INTO hdp.pvsn (pvsn_cd, datst_sn, ctlg_sn, pvsn_type_cd, acs_url_addr, aply_cnter_nm, aply_prcdr_cn,
+    off = c.execute("""INSERT INTO hdp.mtdt_pvsn (pvsn_cd, datst_sn, ctlg_sn, pvsn_type_cd, acs_url_addr, aply_cnter_nm, aply_prcdr_cn,
                        dfclt_cd, dlbr_cn, cst_cn, lmt_cn, dtbk_cd, stts_cd, hldof_rsn_cn, rgtr_id)
                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING pvsn_sn offering_id""",
                     (i, did, cats[cat_cd], pt, url_of(r["데이터 신청절차"]), f["apply_channel_nm"], f["apply_txt"], f["difficulty_cd"],
@@ -604,19 +604,19 @@ def undo_last(c):
         print("되돌릴 적재가 없습니다."); return
     u = json.loads((LOAD_DIR / h["undo"]).read_text(encoding="utf-8"))
     for x in u["versions"]:
-        c.execute("UPDATE hdp.datst_ver SET stts_cd='종료', aplcn_end_dt=now() WHERE datst_ver_sn=%s", (x["new"],))
+        c.execute("UPDATE hdp.mtdt_datst_ver SET stts_cd='종료', aplcn_end_dt=now() WHERE datst_ver_sn=%s", (x["new"],))
         if x["prev"]:
-            c.execute("UPDATE hdp.datst_ver SET stts_cd='적용', aplcn_end_dt=NULL WHERE datst_ver_sn=%s", (x["prev"],))
-        c.execute("UPDATE hdp.datst SET now_ver_sn=%s WHERE datst_sn=%s", (x["prev"], x["dataset_id"]))
+            c.execute("UPDATE hdp.mtdt_datst_ver SET stts_cd='적용', aplcn_end_dt=NULL WHERE datst_ver_sn=%s", (x["prev"],))
+        c.execute("UPDATE hdp.mtdt_datst SET now_ver_sn=%s WHERE datst_sn=%s", (x["prev"], x["dataset_id"]))
     for x in reversed(u["offerings"]):
         sets = x["before"]
-        c.execute(f"UPDATE hdp.pvsn SET {std.set_sql('meta.offering', sets)}, mdfcn_dt=now(), mdfr_id=%s WHERE pvsn_sn=%s",
+        c.execute(f"UPDATE hdp.mtdt_pvsn SET {std.set_sql('meta.offering', sets)}, mdfcn_dt=now(), mdfr_id=%s WHERE pvsn_sn=%s",
                   [*sets.values(), WHO + " 되돌림", x["offering_id"]])
     if u["new_offerings"]:
-        c.execute("UPDATE hdp.pvsn SET stts_cd='종료' WHERE pvsn_sn = ANY(%s)", (u["new_offerings"],))
-        c.execute("UPDATE hdp.datst SET oper_stts_cd='비공개' WHERE datst_sn = ANY(%s)", (u["new_datasets"],))
+        c.execute("UPDATE hdp.mtdt_pvsn SET stts_cd='종료' WHERE pvsn_sn = ANY(%s)", (u["new_offerings"],))
+        c.execute("UPDATE hdp.mtdt_datst SET oper_stts_cd='비공개' WHERE datst_sn = ANY(%s)", (u["new_datasets"],))
     r = M.refresh_search(c, None, f"적재 되돌림 {h['stamp']}", WHO)
-    c.execute("UPDATE hdp.load_bndl SET stts_cd='반려' WHERE load_sn=%s", (h["batch_id"],))
+    c.execute("UPDATE hdp.mtdt_load_bndl SET stts_cd='반려' WHERE load_sn=%s", (h["batch_id"],))
     c.commit()
     h["undone"] = datetime.now().isoformat(timespec="seconds")
     HISTORY.write_text(json.dumps(hs, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -653,7 +653,7 @@ def main():
         shutil.copy2(path, LOAD_DIR / orig)
         (LOAD_DIR / f"{stamp}_되돌리기.json").write_text(json.dumps(undo, ensure_ascii=False, default=str, indent=1), encoding="utf-8")
         c.commit()
-        st = c.execute("SELECT load_row_cnt loaded_cnt, hldof_row_cnt held_cnt FROM hdp.load_bndl WHERE load_sn=%s", (batch,)).fetchone()
+        st = c.execute("SELECT load_row_cnt loaded_cnt, hldof_row_cnt held_cnt FROM hdp.mtdt_load_bndl WHERE load_sn=%s", (batch,)).fetchone()
         hs = history()
         hs.append(dict(stamp=stamp, file=path.name, original=orig, undo=f"{stamp}_되돌리기.json", report=out.name, batch_id=batch,
                        published=st["loaded_cnt"], held=st["held_cnt"], applied=datetime.now().isoformat(timespec="seconds")))

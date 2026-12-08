@@ -115,17 +115,17 @@ def main(apply=False):
     with psycopg.connect(dsn, row_factory=dict_row) as c:
         q = lambda s, a=None: c.execute(s, a).fetchall()  # noqa: E731
         generic = set()
-        for r in q("SELECT rul_jgmt_cn build_log FROM hdp.srch_cnd WHERE srch_cnd_bndl_cd = %s AND rul_jgmt_cn IS NOT NULL", (SP.BASE_SET,)):
+        for r in q("SELECT rul_jgmt_cn build_log FROM hdp.rsch_srch_cnd WHERE srch_cnd_bndl_cd = %s AND rul_jgmt_cn IS NOT NULL", (SP.BASE_SET,)):
             for x in r["build_log"] or []:
                 if x.get("kind") in ("이름", "이름(파생)") and "한국 조건" in (x.get("decision") or ""):
                     generic.add((x.get("term") or "").lower())
         generic = frozenset(generic)
         todo = q("""SELECT dd.datst_sn dataset_id, dd.ltrt_sn document_id, sq.srch_cnd_cd query_cd, d.ttl title, d.eng_ttl title_en, d.abst_cn abstract_txt, a.abstract_en, a.title atitle, a.abstract aabs,
                            o.pvsn_cd offering_cd, d.src_idntf_no source_key
-                    FROM hdp.datst_ltrt dd JOIN hdp.srch_cnd sq USING (srch_cnd_sn) JOIN hdp.ltrt d USING (ltrt_sn)
+                    FROM hdp.rsch_datst_ltrt dd JOIN hdp.rsch_srch_cnd sq USING (srch_cnd_sn) JOIN hdp.rsch_ltrt d USING (ltrt_sn)
                     LEFT JOIN kci.kci_article a ON a.article_id = coalesce(CASE WHEN d.src_cd = 'KCI' THEN d.src_idntf_no END,
                          (SELECT substr(k, 5) FROM unnest(d.etc_src_idntf_no_list) k WHERE k LIKE 'KCI:%%' LIMIT 1))
-                    LEFT JOIN hdp.pvsn o ON o.pvsn_sn = dd.pvsn_sn
+                    LEFT JOIN hdp.mtdt_pvsn o ON o.pvsn_sn = dd.pvsn_sn
                     WHERE dd.memo_cn = %s AND dd.jgmt_cd = '미검수' AND dd.jgmt_mnbd_cd IS NULL""", (MEMO,))
         print(f"■ 대상 {len(todo):,}건 (KCI 후보 · 미검수)")
         for r in todo:
@@ -140,11 +140,11 @@ def main(apply=False):
             n[v[0]] += 1; why[(v[0], v[1][:60])] += 1
             rows_out.append((r["query_cd"], r["offering_cd"] or "", v[0], v[1], (v[2] or "")[:400], r["atitle"] or r["title"], r["source_key"]))
             if apply and v[0] in ("확인", "제외"):
-                c.execute("""UPDATE hdp.datst_ltrt SET jgmt_cd = %s, jgmt_mnbd_cd = '규칙', jgmt_rsn_cn = %s, bss_cn = %s, jgmt_dt = now()
+                c.execute("""UPDATE hdp.rsch_datst_ltrt SET jgmt_cd = %s, jgmt_mnbd_cd = '규칙', jgmt_rsn_cn = %s, bss_cn = %s, jgmt_dt = now()
                              WHERE datst_sn = %s AND ltrt_sn = %s AND jgmt_cd = '미검수' AND jgmt_mnbd_cd IS NULL""",
                           (v[0], v[1][:200], v[2] or None, r["dataset_id"], r["document_id"]))
             elif apply and v[0] == "검토":
-                c.execute("""UPDATE hdp.datst_ltrt SET jgmt_rsn_cn = %s, bss_cn = %s
+                c.execute("""UPDATE hdp.rsch_datst_ltrt SET jgmt_rsn_cn = %s, bss_cn = %s
                              WHERE datst_sn = %s AND ltrt_sn = %s AND jgmt_cd = '미검수' AND jgmt_mnbd_cd IS NULL""",
                           (("규칙 검토: " + v[1])[:200], v[2] or None, r["dataset_id"], r["document_id"]))
         if apply:

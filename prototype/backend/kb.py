@@ -13,15 +13,15 @@ def log_usage(conn, doc_ids, used_in, ref_id=None):
     """문서 활용 기록 → cmm.event_log ('문서활용', 대상 = 출처:키)"""
     if not doc_ids:
         return
-    conn.execute("""INSERT INTO hdp.evt_log (evt_se_cd, evt_cd, trgt_cn, srwrd_cn)
-                    SELECT '문서활용', %s, src_cd || ':' || src_idntf_no, %s FROM hdp.ltrt WHERE ltrt_sn = ANY(%s)""",
+    conn.execute("""INSERT INTO hdp.com_evt_log (evt_se_cd, evt_cd, trgt_cn, srwrd_cn)
+                    SELECT '문서활용', %s, src_cd || ':' || src_idntf_no, %s FROM hdp.rsch_ltrt WHERE ltrt_sn = ANY(%s)""",
                  (used_in, f"ref {ref_id}" if ref_id is not None else None, list(doc_ids)))
 
 
 def has_pgvector(conn) -> bool:
     """임베딩 칸이 pgvector 형식일 때만 DB 안 벡터 검색 (v0.3 기본은 REAL[] → 파이썬 코사인)"""
     r = conn.execute("""SELECT format_type(atttypid, atttypmod) t FROM pg_attribute
-                        WHERE attrelid = 'hdp.ltrt'::regclass AND attname = 'embd_vctr'""").fetchone()
+                        WHERE attrelid = 'hdp.rsch_ltrt'::regclass AND attname = 'embd_vctr'""").fetchone()
     return bool(r) and r["t"].startswith("vector")
 
 
@@ -63,14 +63,14 @@ def upsert_docs(conn, docs: list[dict]):
     dup = 0
     for d in docs:
         tn = norm_title(d.get("title"))
-        if conn.execute("""SELECT 1 FROM hdp.ltrt WHERE (src_cd=%s AND src_idntf_no=%s)
+        if conn.execute("""SELECT 1 FROM hdp.rsch_ltrt WHERE (src_cd=%s AND src_idntf_no=%s)
                            OR (%s::text IS NOT NULL AND lower(doi_no)=lower(%s::text))
                            OR (%s <> '' AND regexp_replace(lower(ttl), '[^0-9a-z가-힣]', '', 'g') = %s AND (pblcn_yr)::int IS NOT DISTINCT FROM %s)""",
                         (d["source"].upper(), d["source_key"], d.get("doi"), d.get("doi"), tn, tn, d.get("pub_year"))).fetchone():
             dup += 1
             continue
         row = conn.execute(
-            """INSERT INTO hdp.ltrt (src_cd, src_idntf_no, doc_type_cd, ttl, ispl_nm, pblcn_yr, abst_cn, kywd_list, url_addr, lang_cd, doi_no)
+            """INSERT INTO hdp.rsch_ltrt (src_cd, src_idntf_no, doc_type_cd, ttl, ispl_nm, pblcn_yr, abst_cn, kywd_list, url_addr, lang_cd, doi_no)
                VALUES (%(src)s,%(source_key)s,%(doc_type)s,%(title)s,%(journal)s,(%(pub_year)s)::text,%(abstract)s,%(keywords)s,%(url)s,%(lang)s,%(doi)s)
                ON CONFLICT DO NOTHING RETURNING ltrt_sn document_id""",
             {"journal": None, "pub_year": None, "abstract": None, "keywords": [], "url": None, "lang": "en", "doi": None,
@@ -94,28 +94,28 @@ def embed_docs(conn, doc_ids=None, only_missing=False):
         where.append("document_id = ANY(%(ids)s)")
     if only_missing:
         where.append("embd_vctr IS NULL")
-    rows = conn.execute("SELECT ltrt_sn doc_id, ttl title, abst_cn abstract, smry_cn ai_summary, kywd_list keywords FROM hdp.ltrt"
+    rows = conn.execute("SELECT ltrt_sn doc_id, ttl title, abst_cn abstract, smry_cn ai_summary, kywd_list keywords FROM hdp.rsch_ltrt"
                         + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY ltrt_sn",
                         {"ids": doc_ids}).fetchall()
     for i in range(0, len(rows), 32):
         batch = rows[i:i + 32]
         vecs, model_id = embed(conn, [doc_text(r) for r in batch], kind="passage", ref_type="kb")
         for r, v in zip(batch, vecs):
-            conn.execute("UPDATE hdp.ltrt SET embd_vctr=%s, embd_mdl_nm=%s WHERE ltrt_sn=%s",
+            conn.execute("UPDATE hdp.rsch_ltrt SET embd_vctr=%s, embd_mdl_nm=%s WHERE ltrt_sn=%s",
                          (_vec_param(conn, v), model_id, r["doc_id"]))
     return len(rows)
 
 
 # v0.3: 지식베이스 = rsch.document (공개 문헌만). 포털 연구계획서는 신청 문서(aply.application_doc)에서 직접 찾는다
 DOC_COLS = """d.ltrt_sn doc_id, d.src_cd source, d.src_idntf_no source_key, d.doc_type_cd doc_type, d.ttl title,
-       (SELECT string_agg(coalesce(a.aut_abbr_nm, a.whol_nm), ', ' ORDER BY a.aut_seq) FROM hdp.ltrt_aut a
+       (SELECT string_agg(coalesce(a.aut_abbr_nm, a.whol_nm), ', ' ORDER BY a.aut_seq) FROM hdp.rsch_ltrt_aut a
          WHERE a.ltrt_sn = d.ltrt_sn AND a.aut_seq <= 6) authors,
        NULL::text org, d.ispl_nm journal, (d.pblcn_yr)::int pub_year, to_date(d.pblcn_ymd, 'YYYYMMDD') pub_date, d.abst_cn abstract, d.url_addr url, d.doi_no doi,
        coalesce(d.kywd_list, '{}') keywords, '{}'::text[] keywords_ko, d.smry_cn ai_summary"""
 
 
 def docs_by_ids(conn, ids):
-    return conn.execute(f"SELECT {DOC_COLS} FROM hdp.ltrt d WHERE d.ltrt_sn = ANY(%s)", (list(ids or []),)).fetchall()
+    return conn.execute(f"SELECT {DOC_COLS} FROM hdp.rsch_ltrt d WHERE d.ltrt_sn = ANY(%s)", (list(ids or []),)).fetchall()
 
 
 def search(conn, query: str, k: int = 5, keywords: list[str] | None = None, doc_types: list[str] | None = None,
@@ -135,10 +135,10 @@ def search(conn, query: str, k: int = 5, keywords: list[str] | None = None, doc_
         if has_pgvector(conn):
             params["q"] = _vec_param(conn, qv)
             rows = conn.execute(f"""SELECT {DOC_COLS}, 1 - (d.embd_vctr <=> %(q)s::vector) AS vec_score
-                                    FROM hdp.ltrt d WHERE d.embd_mdl_nm = %(m)s {type_sql}
+                                    FROM hdp.rsch_ltrt d WHERE d.embd_mdl_nm = %(m)s {type_sql}
                                     ORDER BY d.embd_vctr <=> %(q)s::vector LIMIT %(k)s""", params).fetchall()
         else:
-            rows = conn.execute(f"SELECT {DOC_COLS}, d.embd_vctr embedding FROM hdp.ltrt d WHERE d.embd_mdl_nm = %(m)s {type_sql}",
+            rows = conn.execute(f"SELECT {DOC_COLS}, d.embd_vctr embedding FROM hdp.rsch_ltrt d WHERE d.embd_mdl_nm = %(m)s {type_sql}",
                                 params).fetchall()
             for r in rows:
                 r["vec_score"] = cosine(qv, r.pop("embedding") or [0])
@@ -148,7 +148,7 @@ def search(conn, query: str, k: int = 5, keywords: list[str] | None = None, doc_
         # 임베딩 AI에 못 붙으면 키워드 검색으로 낮춤 (가짜 점수를 만들지 않음)
         terms = kws or [w.lower() for w in re.findall(r"[0-9A-Za-z가-힣]{2,}", query)][:12]
         params["pats"] = [f"%{t}%" for t in terms] or ["%"]
-        rows = conn.execute(f"""SELECT {DOC_COLS}, 0.0 AS vec_score FROM hdp.ltrt d
+        rows = conn.execute(f"""SELECT {DOC_COLS}, 0.0 AS vec_score FROM hdp.rsch_ltrt d
                                 WHERE (d.ttl ILIKE ANY(%(pats)s) OR d.abst_cn ILIKE ANY(%(pats)s) OR d.smry_cn ILIKE ANY(%(pats)s)) {type_sql}
                                 ORDER BY (d.pblcn_yr)::int DESC NULLS LAST, d.ltrt_sn LIMIT 200""", params).fetchall()
         mode = f"키워드 검색 (임베딩 연결 실패: {str(e)[:80]})"
@@ -175,7 +175,7 @@ def similar_plans(conn, query, k=4, keywords=None):
     rows = conn.execute("""SELECT a.aply_sn application_id, a.ttl title, a.aplcnt_nm applicant_nm, a.sbmsn_dt submitted_at,
                                   (SELECT string_agg(coalesce(x->>'title','') || ': ' || coalesce(x->>'content',''), E'\n')
                                    FROM jsonb_array_elements(d.sect_cn) x) body
-                           FROM hdp.utztn_aply a JOIN hdp.aply_doc d ON d.aply_sn = a.aply_sn
+                           FROM hdp.aply_utztn_aply a JOIN hdp.aply_doc d ON d.aply_sn = a.aply_sn
                             AND (d.now_yn = 'Y') AND d.doc_type_cd = '연구계획서'
                            WHERE a.sbmsn_dt IS NOT NULL""").fetchall()
     out = []

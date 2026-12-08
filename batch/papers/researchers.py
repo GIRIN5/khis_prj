@@ -178,23 +178,23 @@ def main(apply=False, approved=False):
         cond = "verdict_cd = '확인'" + (" AND aprv_cd = '승인'" if approved else "")
         # 0) 저자 채우기 (PubMed 원본)
         if q("SELECT to_regclass('pmd.pmd_author') IS NOT NULL ok")[0]["ok"]:
-            k = c.execute(f"""INSERT INTO hdp.ltrt_aut (ltrt_sn, aut_seq, whol_nm, aut_abbr_nm, orcid_no, ogdp_cn)
+            k = c.execute(f"""INSERT INTO hdp.rsch_ltrt_aut (ltrt_sn, aut_seq, whol_nm, aut_abbr_nm, orcid_no, ogdp_cn)
                 SELECT d.ltrt_sn, a.seq, coalesce(nullif(trim(coalesce(a.fore_name,'') || ' ' || coalesce(a.last_name,'')), ''), a.collective),
                        nullif(trim(coalesce(a.last_name,'') || ' ' || coalesce(a.initials,'')), ''), left(a.orcid, 19), a.affiliations[1]
-                FROM hdp.ltrt d JOIN pmd.pmd_author a ON a.pmid = d.src_idntf_no AND coalesce(a.role, '저자') = '저자'
-                WHERE d.src_cd = 'PUBMED' AND NOT EXISTS (SELECT 1 FROM hdp.ltrt_aut x WHERE x.ltrt_sn = d.ltrt_sn)
-                  AND d.ltrt_sn IN (SELECT ltrt_sn document_id FROM hdp.datst_ltrt WHERE {cond})
+                FROM hdp.rsch_ltrt d JOIN pmd.pmd_author a ON a.pmid = d.src_idntf_no AND coalesce(a.role, '저자') = '저자'
+                WHERE d.src_cd = 'PUBMED' AND NOT EXISTS (SELECT 1 FROM hdp.rsch_ltrt_aut x WHERE x.ltrt_sn = d.ltrt_sn)
+                  AND d.ltrt_sn IN (SELECT ltrt_sn document_id FROM hdp.rsch_datst_ltrt WHERE {cond})
                 ON CONFLICT DO NOTHING""").rowcount
             print(f"■ 저자 채우기 (PubMed 원본 → rsch.document_author): {k:,}행")
         else:
             print("■ 저자 채우기: pmd 없음 — 건너뜀")
         rows = q(f"""SELECT a.ltrt_sn document_id, a.aut_seq author_no, a.whol_nm full_nm, a.orcid_no orcid, a.ogdp_cn aff,
                             max(a.aut_seq) OVER (PARTITION BY a.ltrt_sn) last_no
-                     FROM hdp.ltrt_aut a WHERE a.ltrt_sn IN (SELECT ltrt_sn document_id FROM hdp.datst_ltrt WHERE {cond})""")
+                     FROM hdp.rsch_ltrt_aut a WHERE a.ltrt_sn IN (SELECT ltrt_sn document_id FROM hdp.rsch_datst_ltrt WHERE {cond})""")
         ndoc = len({r["document_id"] for r in rows})
         rows = [r for r in rows if r["full_nm"] and not GROUP.search(r["full_nm"])]
         print(f"■ 대상: 판정 '확인'{' + 승인' if approved else ''} 논문 {ndoc:,}편 · 저자 기록 {len(rows):,}건 (단체 저자 제외)")
-        rules = q("SELECT rul_se_cd rule_kind_cd, ltrt_sn document_id, whol_nm full_nm, rscr_tag_nm researcher_tag, rsn_cd reason_cd, trgt_rscr_idntf_no_list target_keys, jgmt_cd decision_cd FROM hdp.rscr_rul")
+        rules = q("SELECT rul_se_cd rule_kind_cd, ltrt_sn document_id, whol_nm full_nm, rscr_tag_nm researcher_tag, rsn_cd reason_cd, trgt_rscr_idntf_no_list target_keys, jgmt_cd decision_cd FROM hdp.rsch_rscr_rul")
         assign, cases, applied, missing, orcid_err = build(rows, rules)
         per = defaultdict(list)
         for r in rows:
@@ -210,19 +210,19 @@ def main(apply=False, approved=False):
                 known[u["researcher_tag"].split("-")[0]].append(f"{u['decision_cd'] or u['rule_kind_cd']} ({u['reason_cd'] or ''})")
         new_cases = sorted(cases, key=lambda x: -sum(v[0] for v in x[3].values()))
         if apply:
-            c.execute("UPDATE hdp.ltrt_aut SET rscr_sn = NULL WHERE rscr_sn IS NOT NULL")
-            c.execute("DELETE FROM hdp.rscr")
+            c.execute("UPDATE hdp.rsch_ltrt_aut SET rscr_sn = NULL WHERE rscr_sn IS NOT NULL")
+            c.execute("DELETE FROM hdp.rsch_rscr")
             for k, rs in per.items():
                 nm = Counter(r["full_nm"] for r in rs).most_common(1)[0][0]
                 orc = Counter(r["orcid"] for r in rs if r["orcid"]).most_common(1)
                 orgs = [f for f, _ in Counter(r["fam"] for r in rs if r["fam"]).most_common(3)]
                 docs = {r["document_id"] for r in rs}
-                rid = c.execute("""INSERT INTO hdp.rscr (rscr_idntf_no, indct_nm, orcid_no, main_inst_nm_list, thss_cnt, praut_thss_cnt, craut_thss_cnt)
+                rid = c.execute("""INSERT INTO hdp.rsch_rscr (rscr_idntf_no, indct_nm, orcid_no, main_inst_nm_list, thss_cnt, praut_thss_cnt, craut_thss_cnt)
                                    VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING rscr_sn researcher_id""",
                                 (k[:100], nm[:300], orc[0][0] if orc else None, orgs or None, len(docs),
                                  len({r["document_id"] for r in rs if r["author_no"] == 1}),
                                  len({r["document_id"] for r in rs if r["author_no"] == r["last_no"] and r["last_no"] > 1}))).fetchone()["researcher_id"]
-                c.execute("UPDATE hdp.ltrt_aut SET rscr_sn = %s WHERE (ltrt_sn, aut_seq) IN (SELECT * FROM unnest(%s::bigint[], %s::int[]))",
+                c.execute("UPDATE hdp.rsch_ltrt_aut SET rscr_sn = %s WHERE (ltrt_sn, aut_seq) IN (SELECT * FROM unnest(%s::bigint[], %s::int[]))",
                           (rid, [r["document_id"] for r in rs], [r["author_no"] for r in rs]))
             c.commit()
             print(f"■ 반영 완료: rsch.researcher {len(per):,}명")
@@ -298,10 +298,10 @@ def import_rules(path, who="담당자"):
             tag, targets = ks[0][0], sorted(k for k, *_ in ks)
             by = next((x[2] for x in ks if x[2]), who)
             memo = " / ".join(str(x[3]) for x in ks if x[3]) or None
-            if c.execute("SELECT 1 FROM hdp.rscr_rul WHERE rscr_tag_nm = %s AND trgt_rscr_idntf_no_list = %s AND jgmt_cd = '같은 사람'",
+            if c.execute("SELECT 1 FROM hdp.rsch_rscr_rul WHERE rscr_tag_nm = %s AND trgt_rscr_idntf_no_list = %s AND jgmt_cd = '같은 사람'",
                          (tag, targets)).fetchone():
                 n["이미 있음"] += 1; continue
-            c.execute("""INSERT INTO hdp.rscr_rul (rul_se_cd, whol_nm, rscr_tag_nm, rsn_cd, trgt_rscr_idntf_no_list, jgmt_cd, jdg_id, jgmt_ymd, memo_cn)
+            c.execute("""INSERT INTO hdp.rsch_rscr_rul (rul_se_cd, whol_nm, rscr_tag_nm, rsn_cd, trgt_rscr_idntf_no_list, jgmt_cd, jdg_id, jgmt_ymd, memo_cn)
                          VALUES ('확인', %s, %s, '나뉨', %s, '같은 사람', %s, to_char((current_date)::date, 'YYYYMMDD'), %s)""", (ks[0][4], tag, targets, by, memo))
             n["같은 사람 묶음 추가"] += 1
         c.commit()
