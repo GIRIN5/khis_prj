@@ -89,7 +89,7 @@ function DatasetResults({ q, query }) {
         <Btn size="sm" kind={view === "list" ? "navy" : ""} icon="list" title="카드형" onClick={() => setView("list")} />
         <Btn size="sm" kind={view === "table" ? "navy" : ""} icon="table" title="표형" onClick={() => setView("table")} />
       </div>
-      {r?.relaxed && <div className="relax-note">{r.relaxed.message}</div>}
+      {/* 0건 넓혀 찾기(일반어 빼고 다시) 안내는 띄우지 않음 — 있으나 없으나 한 말만 빼므로 (12/9) */}
       <div className="res-layout">
         <aside className="facets">
           <div className="fh">필터<a onClick={() => setF({ category: [], topic: [], org: [], apply_type: [], yf: "", yt: "" })}>초기화</a></div>
@@ -185,7 +185,6 @@ function ResearchResults({ q }) {
       <div className="res-head"><h2>{q ? <><em>"{q}"</em> 연구정보</> : "최근 논문"}</h2>
         <span className="cnt">논문 <b>{r ? r.total.toLocaleString() : "…"}</b>편{r && r.total_kci > 0 && <span className="muted"> (PubMed {r.total_pubmed.toLocaleString()} · KCI {r.total_kci.toLocaleString()})</span>}<span className="muted"> · 이 포털 데이터로 연구했다고 판정된 논문</span></span>
         {r?.query_used && r.query_used !== q && <span className="mode">영문 검색어 "{r.query_used}"</span>}</div>
-      {r?.relax && <div className="relax-note">{r.relax.notice}</div>}
       <div className="dlayout">
         <div className="card">
           <h3>논문</h3>

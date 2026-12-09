@@ -1,6 +1,6 @@
 """배포 전 확인 — 의정원 검색 예시 12건(정의서 E 시트) + 1차 오픈 설명서 예시를 실행 중인 포털 API로 돌려 봄 (11/24)
 
-실행 (포털 API가 떠 있어야 함):  .\\.venv\\Scripts\\python -m batch.search_check [--base http://127.0.0.1:8000]
+실행 (포털 API가 떠 있어야 함):  .\\.venv\\Scripts\\python -m batch.search_check [--base http://127.0.0.1:8100]
 
 판정
   통과 / 불일치  : 같은 입력 → 같은 결과여야 하는 항목 (불일치가 하나라도 있으면 종료 코드 1 → 배포 중단)
@@ -35,7 +35,7 @@ def post(base, path, body):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default="http://127.0.0.1:8000")
+    ap.add_argument("--base", default="http://127.0.0.1:8100")
     a = ap.parse_args()
     B, out = a.base.rstrip("/"), []
 

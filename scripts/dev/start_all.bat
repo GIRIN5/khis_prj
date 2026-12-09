@@ -8,13 +8,13 @@ echo [0/3] Checking database and AI keys ...
 .venv\Scripts\python -m scripts.dev.preflight
 if errorlevel 1 (pause & exit /b 1)
 
-echo [1/3] Backend API  : http://127.0.0.1:8000/docs
-start "HDP Backend" cmd /k ".venv\Scripts\python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload"
+echo [1/3] Backend API  : http://127.0.0.1:8100/docs
+start "HDP Backend" cmd /k ".venv\Scripts\python -m uvicorn backend.main:app --host 127.0.0.1 --port 8100 --reload"
 echo       waiting for backend ...
 set /a N=0
 :WAIT
 set /a N+=1
-.venv\Scripts\python -c "import httpx,sys; sys.exit(0 if httpx.get(http://127.0.0.1:8000/readyz,timeout=2).status_code==200 else 1)" >nul 2>nul
+.venv\Scripts\python -c "import httpx,sys; sys.exit(0 if httpx.get(http://127.0.0.1:8100/readyz,timeout=2).status_code==200 else 1)" >nul 2>nul
 if not errorlevel 1 goto UP
 if %N% GEQ 30 (echo       backend is slow to start - continuing anyway. Check the "HDP Backend" window. & goto UP)
 timeout /t 1 /nobreak >nul

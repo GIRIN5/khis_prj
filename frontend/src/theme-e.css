@@ -299,7 +299,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 17
 .ai-chat-input .go svg { width: 18px; height: 18px; }
 
 /* 대화형 AI 답변 — 요약 · 데이터셋별 블록 (11/30, 가시성) */
-.ai-sum { background: #fff; border-left: 4px solid var(--accent); border-radius: 10px; padding: 12px 16px; font-weight: 600; line-height: 1.7; color: var(--ink); }
+.ai-sum { background: #E8F1FD; border: 0; border-radius: 10px; padding: 13px 18px; font-weight: 600; line-height: 1.7; color: #14365F; }   /* AI 직접 답: 옅은 파랑 면 (12/9, 왼쪽 줄 없앰) */
 .ai-item { padding: 14px 4px 12px; border-bottom: 1px solid #E1E6EE; }
 .ai-item:last-of-type { border-bottom: 0; }
 .ai-item .t { display: flex; gap: 8px; align-items: center; font-size: 16px; font-weight: 800; color: var(--ink); }
@@ -337,7 +337,7 @@ body, .app { background: var(--frame); }
 .sbar .sinput { border-color: var(--line-soft); box-shadow: var(--lift); }
 /* 흰 카드 안쪽은 아주 옅은 푸른 면으로 한 단계 낮춤 */
 .content .ai-a .bubble .ref-card { background: var(--surface-2); }
-.content .ai-a .bubble .ai-sum { background: var(--surface-2); }
+.content .ai-a .bubble .ai-sum { background: #E8F1FD; }
 .content .ai-chat-input { border-color: var(--line-soft); box-shadow: var(--lift); }
 
 /* 표형 결과 (11/30) — 의정원 프로토타입 '표로 보기' 열 구성, 촘촘하게 */
@@ -468,3 +468,22 @@ h4.ig-title { background: var(--tint); padding: 8px 12px; border-radius: 8px; ma
 /* 12/7 데이터셋 카드 간격 줄임: 제목 위아래 · 키워드 위 */
 .dcard2 .ttl { margin: 4px 0 2px; }
 .dcard2 .kws { margin-top: 6px; }
+
+/* 공지 팝업 (API-09, 12/9) */
+.ntc-dim { position: fixed; inset: 0; background: rgba(15, 30, 55, .35); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
+.ntc { background: #fff; border-radius: 14px; width: 100%; max-width: 460px; box-shadow: 0 20px 50px -12px rgba(15, 30, 55, .35); overflow: hidden; }
+.ntc-t { font-size: 17px; font-weight: 700; color: var(--ink); padding: 20px 22px 12px; border-bottom: 1px solid var(--line-soft); }
+.ntc-b { padding: 16px 22px 20px; white-space: pre-wrap; line-height: 1.75; color: var(--text-2); font-size: 14.5px; max-height: 50vh; overflow-y: auto; }
+.ntc-f { display: flex; align-items: center; justify-content: space-between; padding: 12px 22px; background: var(--surface-2); font-size: 13px; color: var(--text-2); }
+.ntc-f label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+
+/* 카드 안 단락 나눔 (12/9): 본문 / 가는 선 / 아래 줄 — 데이터셋 카드 · 논문 카드 공통 */
+.dcard3 { display: block; }
+.dcard3 .dc-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; padding-top: 12px; border-top: 1px solid #E6ECF5; }
+.dcard3 .meta2 { margin: 0; padding: 0; border: 0; }
+.dcard3 .dc-side { display: flex; flex-direction: row; align-items: center; gap: 10px; justify-content: flex-end; }
+.dcard3 .dc-side .acc { font-size: 12.5px; }
+.pcard2 .pfoot { margin-top: 6px; padding-top: 6px; border-top: 1px solid #E6ECF5; }   /* 12/9 선 위아래 간격 줄임 (10·9 → 6·6) */
+.pcard2 .pfoot .pm { margin-top: 0; }
+.pcard2 .ps { margin-bottom: 0; }
+.pcard2 .pfoot .pd { margin-top: 2px; }

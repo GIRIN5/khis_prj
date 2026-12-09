@@ -79,9 +79,9 @@ export default function Home() {
             <h1 className="hero-h">보건의료데이터를 <em>쉽게 찾고, 근거 있게</em><br />연구까지 이어가세요</h1>
             <p className="hero-p">표준 메타데이터로 데이터를 찾고, 그 데이터로 나온 논문과 연구자를 확인한 뒤, 신청과 연구계획서 작성까지 한 곳에서 합니다.</p>
             <SearchBox tab={tab} setTab={setTab} q={q} setQ={setQ} />
-            {/* 주제로 찾기 (12/1) — 추천 검색어(인기 검색어 API P1 보류) 자리에 API-03 주제 바로가기. 누르면 주제 필터가 걸린 결과 */}
-            {grp("topic").length > 0 && <div className="hot"><b>주제로 찾기</b>{grp("topic").filter((x) => x.count > 0).slice(0, 8).map((x) => (
-              <a key={x.value} onClick={() => go(filterLink("topic", x.value))}>{x.value} <span className="n">{x.count}</span></a>))}</div>}
+            {/* 주제어로 찾기 (12/1, 12/9 이름 바꿈 · 건수 표시 안 함) — 추천 검색어(인기 검색어 API P1 보류) 자리에 API-03 주제 바로가기. 누르면 주제 필터가 걸린 결과 */}
+            {grp("topic").length > 0 && <div className="hot"><b>주제어로 찾기</b>{grp("topic").filter((x) => x.count > 0).map((x) => (
+              <a key={x.value} onClick={() => go(filterLink("topic", x.value))}>{x.value}</a>))}</div>}
           </div>
           <aside className="hero-side">
             <div className="hs-h"><b>연계 서비스</b><span>외부 사이트</span></div>

@@ -1,8 +1,8 @@
 """보건의료데이터 중개포털 — 웹 서버 시작점 (FastAPI)
 
-실행(개발):  python -m uvicorn backend.main:app --port 8000 --reload      (scripts/dev/run_portal.bat)
+실행(개발):  python -m uvicorn backend.main:app --port 8100 --reload      (scripts/dev/run_portal.bat)
 실행(운영):  gunicorn -c deploy/gunicorn.conf.py backend.main:app         (deploy/systemd/hdp-api.service)
-API 문서(개발만): http://127.0.0.1:8000/docs
+API 문서(개발만): http://127.0.0.1:8100/docs
 
 1차 오픈(P1) API  : backend/api/  — v1.py(API 5종) · ask.py(대화형 AI) · detail_extra.py(상세 화면 부가)
 2·3차 API(꺼 둠)  : prototype/backend/ — 기능 스위치(FEATURES)가 꺼져 있으면 503 '준비 중' (backend/core/ops.py)

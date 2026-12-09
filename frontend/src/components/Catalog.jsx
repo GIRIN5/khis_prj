@@ -56,7 +56,7 @@ export function DatasetCard({ d }) {
   const inCart = has(d.dataset_id);
   const kws = kwOf(d);
   return (
-    <div className="dcard dcard2" onClick={() => go(dsLink(d))}>
+    <div className="dcard dcard2 dcard3" onClick={() => go(dsLink(d))}>
       <div className="body">
         <div className="top">
           <Badge tone={`cat-${d.category}`}>{d.category}</Badge>
@@ -65,17 +65,19 @@ export function DatasetCard({ d }) {
         <div className="sub"><Icon n="hub" />{d.org_name || "-"} · 수집 기간 {period(d.temporal_start, d.temporal_end)}{d.persons ? ` · 대상자 ${fmtN(d.persons)}명` : ""}</div>
         {kws.length > 0 && <div className="kws">{kws.map((k) => <KwChip key={k} k={k} />)}</div>}
         {d.summary && <div className="dsum">{d.summary}</div>}
+      </div>
+      {/* 아래 줄은 가는 선으로 나눔 (12/9) · 관련 논문 수는 카드에서 뺌 — 카드의 중심은 데이터셋 (12/9) */}
+      <div className="dc-foot">
         <div className="meta2">
           <span>조회 <b>{fmtN(d.view_cnt || 0)}</b></span>
-          <span className={d.paper_cnt > 0 ? "pp" : ""}>관련 논문 <b>{fmtN(d.paper_cnt || 0)}</b>편{d.paper_cnt > 0 && <span className="muted"> (검수 {fmtN(d.paper_reviewed_cnt || 0)})</span>}</span>
           {/* 업데이트 날짜는 카드에서 뺌 (12/1: 원천 값에 갱신일 · 수집 종료일 · 작성 기준일이 섞여 있어 오해 소지, 상세에만 참고로 둠) */}
           <span className="ch">신청 창구 <b>{CHANNEL_KO[d.channel] || d.channel || d.catalog_title}</b></span>
         </div>
-      </div>
-      <div className="dc-side" onClick={(e) => e.stopPropagation()}>
-        {on("apply") ? <Btn size="sm" icon={inCart ? "check" : "cart"} onClick={() => toggle({ dataset_id: d.dataset_id, title: d.title, org_nm: d.org_name })}>{inCart ? "담음" : "담기"}</Btn>
-          : <Btn size="sm" icon="cart" className="soon" disabled title={SOON}>담기</Btn>}
-        <span className="acc">{d.access_type === "포털신청" ? "포털 신청" : "기관에서 신청"}</span>
+        <div className="dc-side" onClick={(e) => e.stopPropagation()}>
+          <span className="acc">{d.access_type === "포털신청" ? "포털 신청" : "기관에서 신청"}</span>
+          {on("apply") ? <Btn size="sm" icon={inCart ? "check" : "cart"} onClick={() => toggle({ dataset_id: d.dataset_id, title: d.title, org_nm: d.org_name })}>{inCart ? "담음" : "담기"}</Btn>
+            : <Btn size="sm" icon="cart" className="soon" disabled title={SOON}>담기</Btn>}
+        </div>
       </div>
     </div>
   );
@@ -186,10 +188,12 @@ export function PaperCard({ p, onAuthor, right, self }) {
       <div className="pt"><a href={paperUrl(p)} target="_blank" rel="noreferrer">{p.title}</a><span className="src">{isKci(p) ? "KCI" : "PubMed"}</span></div>
       {p.title_en && p.title_en !== p.title && <div className="pt2">{p.title_en}</div>}
       {p.ai_summary && <div className="ps"><span className="ai-tag">AI 요약</span>{p.ai_summary}</div>}
+      <div className="pfoot">{/* 저자 · 학술지 · 사용 데이터는 가는 선 아래로 (12/9) */}
       <div className="pm"><AuthorLine p={p} onAuthor={onAuthor} />{(p.authors || []).length > 0 && " · "}{[p.journal, p.pub_year].filter(Boolean).join(" · ")}</div>
       {(ds.length > 0 || (self == null && p.dataset_title)) && <div className="pd">{label} {ds.slice(0, 3).map((d, i) => (
         <span key={d.dataset_id}>{i > 0 && ", "}<a className="ds" onClick={() => go(`/dataset/${d.dataset_id}`)}>{d.title}</a></span>))}
         {ds.length > 3 && <span className="muted"> 외 {ds.length - 3}</span>}{self == null && p.dataset_title && <span className="ds">{p.dataset_title}</span>}</div>}
+      </div>
       {right}
     </div>
   );

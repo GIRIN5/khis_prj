@@ -98,7 +98,8 @@ export default function DatasetDetail({ route }) {
               <div className="rel-grid">{d.related.map((r) => (
                 <a key={r.dataset_id} className="rel-card" onClick={() => go(`/dataset/${r.dataset_id}${r.offering_id ? `?o=${r.offering_id}` : ""}`)}>
                   <div className="t">{r.title}</div>
-                  <div className="muted small">{r.organization}{r.paper_count ? ` · 논문 ${fmtN(r.paper_count)}편` : ""}</div></a>))}</div>
+                  <div className="muted small">{[r.organization, r.temporal_start && `수집 기간 ${r.temporal_start}~${r.temporal_end || ""}`,
+                    r.persons && `대상자 ${fmtN(r.persons)}명`].filter(Boolean).join(" · ")}</div></a>))}</div>
             </div>}
           </div>
 

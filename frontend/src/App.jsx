@@ -27,6 +27,7 @@ import DataMap from "./prototype/pages/DataMap";
 import About from "./prototype/pages/About";
 import { on, PAGE_FEATURE } from "./features";
 import { SoonLink, SoonPage } from "./components/Soon";
+import NoticePopup from "./components/NoticePopup";
 
 // [경로, 메뉴 이름, 화면, 넓은 화면]  — 상단 메뉴는 의정원 프로토타입 구성(검색 · 데이터 맵 · 포털 서비스 · 포털 소개)을 따르고,
 // 우리만 있는 기능(코호트 · 비교군 · 신청)은 '포털 서비스' 아래에 둠 (11/19)
@@ -197,6 +198,7 @@ function Shell() {
       {/* 대화형 AI 검색 화면에서는 같은 기능이 화면 자체라 떠 있는 도우미 버튼을 숨김 (입력창과 겹침, 11/26) */}
       {!admin && on("ai_search") && !(route.path === "/search" && route.query.tab === "ai") && <AiAssistant />}
       {cartOpen && <CartPanel onClose={() => setCartOpen(false)} />}
+      {!admin && <NoticePopup />}
       <Toasts />
     </div>
   );

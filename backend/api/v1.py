@@ -287,7 +287,9 @@ def detail(dataset_id: int, offering_id: int | None = None, version_id: int | No
                    "items": P.dataset_papers(conn, dataset_id, limit=10)},
         "researchers": P.dataset_researchers(conn, dataset_id),
         "related": [{"dataset_id": r["dataset_id"], "offering_id": r["offering_id"], "title": r["title"],
-                     "organization": r["org_nm"], "paper_count": r["paper_cnt"] or 0} for r in related],
+                     "organization": r["org_nm"], "paper_count": r["paper_cnt"] or 0,
+                     "temporal_start": r.get("temporal_start"), "temporal_end": r.get("temporal_end"),
+                     "persons": int(r["persons"]) if r.get("persons") else None} for r in related],   # 카드: 기관 · 수집 기간 · 대상자 (12/9, 논문 수 표시 안 함)
         "stats": {"view_count": stat["view_cnt"], "apply_count": stat["apply_cnt"]},
         "record": v.get("record"),
     }

@@ -5,6 +5,7 @@ DKI 화면이 부르는 약속된 API. 계산은 우리 웹 화면용(/api/web, 
   결과코드: 정의서 '결과코드' 시트 (HTTP 상태는 200 / 400 / 401 / 500 — 세부는 status 값)
   API-01 GET /api/v1/datasets/search   API-03 GET /api/v1/topics
   API-04 GET /api/v1/search/suggest    API-05 GET /api/v1/stats/summary
+  API-09 GET /api/v1/notice (공지 팝업, 12/9)
   (API-02 · 06 · 07 · 08 은 이어서 추가)
 """
 import time
@@ -127,8 +128,9 @@ def _item(r):
         "datasetId": r["offering_cd"], "title": r["title"], "orgName": r["org_name"], "dataType": r["category"],
         "badges": _new_badge(r), "period": p if any(p.values()) else None, "updatedAt": r.get("updated_norm"),
         "keywords": WEB._kw(r["keywords"]), "summary": WEB._summary(r["description"]),
+        "persons": int(r["persons"]) if r.get("persons") else None,     # 대상자 수 — 없으면 null, 화면은 '· 대상자 n명'을 숨김 (12/9)
         "applyChannel": r.get("catalog_title") or r.get("channel"),
-        "paperCount": r["paper_cnt"] or 0, "paperReviewedCount": r.get("paper_reviewed_cnt") or 0, "viewCount": r["view_cnt"] or 0,
+        "viewCount": r["view_cnt"] or 0,     # 논문 수(paperCount)는 카드에서 빼면서 응답에서도 뺌 (12/9)
         "score": int(round(r.get("score") or 0)), "matchedFields": r.get("matched") or [],
     }
 
@@ -177,13 +179,11 @@ def datasets_search(request: Request, conn=Depends(read_db)):
         raise ApiError("ERR_SEARCH_UNAVAILABLE")
     nm2code = _themes(conn)
     f = r["facets"]
-    rx = r.get("relax")
     tokens = SR.terms_of(q)
     return ok(request, {
         "query": q,
         "normalized": {"tokens": tokens, "orgAlias": _org_alias(conn, tokens), "year": _year(tokens)},
-        "relaxed": bool(rx), "relaxType": None if not rx else {"일반어제외": "generic"}.get(rx["step"]),   # 12/8 V0015: 넓히기는 일반어 빼기 한 단계
-        "relaxedQuery": rx["used_q"] if rx else None,
+        # 0건 넓혀 찾기(일반어 빼고 다시)는 서버 안에서만 — 화면 안내가 없으므로 relaxed 필드도 보내지 않음 (12/9)
         "total": r["total"], "page": page, "size": size, "sort": sort,
         "facets": {
             "dataType": [{"value": v, "count": n} for v, n in f["category"] if n],
@@ -239,3 +239,20 @@ def stats(request: Request, conn=Depends(read_db)):
     as_of = s["as_of"]
     return ok(request, {"datasets": s["datasets"], "orgs": s["organizations"], "papers": s["papers_reviewed"], "papersAll": s["papers"],
                         "asOf": (as_of.date() if hasattr(as_of, "date") else date.today()).isoformat()})
+
+
+# ------------------------------------------------------------------ API-09 공지 팝업 (12/9 V0017)
+@router.get("/notice")
+def notice(request: Request, conn=Depends(read_db)):
+    """게시 중인 공지 가운데 가장 최근 1건 — 없으면 data null (화면은 팝업을 띄우지 않음).
+    관리자 화면 없이 hdp.com_ntc 한 행으로 관리 · '오늘 하루 창 띄우지 않기'는 화면이 noticeId 로 브라우저에 저장"""
+    if not conn.execute("SELECT to_regclass('hdp.com_ntc') IS NOT NULL ok").fetchone()["ok"]:
+        return ok(request, None)
+    r = conn.execute("""SELECT ntc_sn, ntc_ttl, ntc_cn, pstg_bgng_dt, pstg_end_dt FROM hdp.com_ntc
+                        WHERE use_yn = 'Y' AND (pstg_bgng_dt IS NULL OR pstg_bgng_dt <= now()) AND (pstg_end_dt IS NULL OR pstg_end_dt > now())
+                        ORDER BY coalesce(pstg_bgng_dt, reg_dt) DESC, ntc_sn DESC LIMIT 1""").fetchone()
+    if not r:
+        return ok(request, None)
+    iso = lambda t: t.isoformat(timespec="seconds") if t else None  # noqa: E731
+    return ok(request, {"noticeId": r["ntc_sn"], "title": r["ntc_ttl"], "content": r["ntc_cn"],
+                        "startAt": iso(r["pstg_bgng_dt"]), "endAt": iso(r["pstg_end_dt"])})

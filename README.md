@@ -38,7 +38,7 @@
 
 ```powershell
 cd C:\hdp-proto
-scripts\dev\start_all.bat          # 점검 → API(8000) → 화면(5173) → 브라우저
+scripts\dev\start_all.bat          # 점검 → API(8100) → 화면(5173) → 브라우저
 scripts\dev\stop_all.bat           # 끄기
 ```
 따로 켜기: `scripts\dev\run_portal.bat` (API) · `scripts\dev\run_frontend.bat` (화면)

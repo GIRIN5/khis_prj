@@ -40,8 +40,12 @@ _GENERIC = {"데이터", "자료", "정보", "라이브러리", "임상", "공�
 
 
 def _norm_title(t):
-    t = re.sub(r"\(\s*\d{4}\s*\)|\d{4}년?", "", t or "")
-    return re.sub(r"\s+", "", t).lower()
+    """연도 · 기간 표기와 기호를 뺀 이름 — 'OO DB(2022)' · 'OO DB(2009~2020)' · 'OO DB' 를 같은 데이터로 (12/9)"""
+    t = re.sub(r"\d{4}\s*년?", "", (t or "").lower())
+    return re.sub(r"[^0-9a-z가-힣]", "", t)
+
+
+SERIES_MAX = 25   # 상위 데이터셋 아래 자식이 이보다 많으면 '연도판 묶음'이 아니라 우산 묶음(예: 의료데이터중심병원 전체) — 같은 묶음으로 보지 않음 (12/9)
 
 
 def _words(t):
@@ -69,7 +73,7 @@ def _load(conn):
     if _cache["sig"] == sig:
         return _cache["docs"]
     rows = conn.execute("""
-        SELECT s.pvsn_sn offering_id, s.datst_sn dataset_id, s.ttl title, s.inst_sn org_id, s.inst_nm org_nm, s.thss_cnt paper_cnt, s.tpc_list themes, s.kywd_list keywords, s.expln_cn description_txt,
+        SELECT s.pvsn_sn offering_id, s.datst_sn dataset_id, s.ttl title, s.inst_sn org_id, s.inst_nm org_nm, s.thss_cnt paper_cnt, (s.clct_bgng_yr)::int temporal_start, (s.clct_end_yr)::int temporal_end, s.trpr_cnt persons, s.tpc_list themes, s.kywd_list keywords, s.expln_cn description_txt,
                s.embd_vctr embedding, coalesce(d.up_datst_sn, d.datst_sn) series_id
           FROM hdp.srch_doc s JOIN hdp.mtdt_datst d ON d.datst_sn = s.datst_sn
          WHERE d.oper_stts_cd = '운영'""").fetchall()
@@ -87,6 +91,10 @@ def _load(conn):
         r["cancer"] = "암" in (r["title"] or "")
         r["kw"] = {k.strip().lower() for k in (r["keywords"] or []) if k and len(k.strip()) >= 2}
         r["unit"] = _unit(r.pop("embedding"))
+    size = Counter(r["series_id"] for r in rows)
+    for r in rows:                                   # 우산 묶음(자식이 많은 상위 데이터셋)은 묶음으로 보지 않고 자기 자신만 (12/9: 의데중 전체가 한 묶음으로 잡혀 서로 관련 데이터셋에서 빠지던 문제)
+        if size[r["series_id"]] > SERIES_MAX:
+            r["series_id"] = ("self", r["dataset_id"])
     _cache.update(sig=sig, docs=rows)
     return rows
 

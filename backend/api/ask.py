@@ -5,16 +5,18 @@
 """
 import json
 import re
+import time
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 
-from backend.core.db import db as _db, write_conn
+from backend.core.db import db as _db, read_conn, write_conn
 from backend.services import ai_gateway as G
 from backend.services import metadata as M
 from backend.services import papers as P
 from backend.services import search as SR
+from backend.services import chat_search as CS
 from backend.api import v1 as V1
 from backend.services.ai_gateway import AIError, generate
 
@@ -91,18 +93,40 @@ def _terms(q, hist):
 
 def _prepare(conn, q, hist=()):
     """질문 → 근거 데이터셋·논문(시스템이 먼저 고름) + AI 에게 줄 글. 근거가 하나도 없으면 user=None"""
-    intent = "paper" if re.search(INTENT_PAPER, q) else "dataset"
-    terms = _terms(q, hist)
-    ds = SR.search(conn, terms, limit=8, use_ai=True, sem_q=q)["items"]   # 후보 8건 → AI가 맞는 것만 최대 5개 (12/1). 근거 데이터셋은 시스템이 먼저 고른다 (AI가 고르지 않음). 의미검색은 여기서만 (11/24)
+    # 12/9 V0017: 질문 해석(AI, 저장) → 후보 20 → 등급(AI) → 서버가 0.7 이상 최대 5개 확정(저장) — backend/services/chat_search.py
+    prev = (hist[-1]["terms"] or topic_terms(hist[-1]["q"])) if hist else ""
+    def _side(terms, intent):            # 주제어로 논문 찾기 — 근거 데이터셋 고르는 동안 같이 (12/9 속도). 번역(AI)은 논문 질문일 때만
+        with read_conn() as c2:
+            return P.search_linked(c2, terms, limit=6, translate=(intent == "paper"))
+    res = CS.pick(conn, q, prev, side=_side)
+    if res["datasets"] is None:          # 해석 실패 · 데이터 질문 아님 → 예전 규칙(주제어 규칙 + 후보 8건을 답변 AI 가 고름)
+        terms = _terms(q, hist)
+        ds = SR.search(conn, terms, limit=8, use_ai=True, sem_q=q)["items"]
+        res["trace"].update(slctn_mnbd_cd="ai", rmrk_cn="해석 없음 — 규칙 주제어로 후보 8건")
+        res["selection"] = "ai"
+    else:
+        terms, ds = res["terms"], res["datasets"]
+    intent = "paper" if (res.get("intent") == "paper" or re.search(INTENT_PAPER, q)) else "dataset"
+    res["intent"] = res.get("intent") if res.get("intent") in ("dataset", "paper", "researcher") else intent
+    _t0 = time.time()
     linked = []
     for d in ds:
         for p in P.dataset_papers(conn, d["dataset_id"], limit=3):
             linked.append({**p, "dataset_title": d["title"]})
     # 논문은 포털 게시 논문(데이터셋을 썼다고 판정 · 공개된 논문)에서만 찾음 — 연구정보 탭과 같은 기준, 원본(pmd · kci)은 서버에 없음 (12/7 결정)
     # 데이터셋 질문에서도 함께 찾음 (12/7) — 이때는 한국어 낱말로만 찾고 영어 번역(AI 호출)은 생략해 응답을 늦추지 않음
-    pres = P.search_linked(conn, terms, limit=6, translate=(intent == "paper" or not ds))
+    pres = None
+    if res.get("side") is not None:
+        try:
+            pres = res["side"].result(timeout=30)
+        except Exception:  # noqa: BLE001 - 같이 돌린 논문 찾기가 실패하면 아래에서 다시
+            pres = None
+    if pres is None or (not ds and intent != "paper"):   # 데이터셋이 0건이면 영어 번역까지 넣어 다시 (예전과 같음)
+        pres = P.search_linked(conn, terms, limit=6, translate=True)
+    res.setdefault("trace", {}).setdefault("tt", {})["paper_wait"] = time.time() - _t0
     out = {"intent": intent, "terms": terms, "datasets": ds, "linked_papers": linked, "papers": pres["items"],
-           "paper_total": pres["total"], "paper_query": pres.get("query_used"), "answer": None, "ai": None}
+           "paper_total": pres["total"], "paper_query": pres.get("query_used"), "selection": res["selection"], "answer": None, "ai": None}
+    CS.save_trace(q, res, CS.timing(res))
     if not ds and not pres["items"]:
         out["answer"] = "질문과 맞는 데이터셋이나 논문을 찾지 못했습니다. 다른 단어로 다시 물어보세요."
         return out, None
@@ -191,3 +215,31 @@ def ai_status(conn=Depends(_db)):
                            ORDER BY clot_sn DESC LIMIT 1""").fetchone()
     out["last_call"] = last
     return out
+
+
+@router.get("/api/ai/chat-log")
+def chat_log(limit: int = 5, conn=Depends(_db)):
+    """관리자 점검용: 대화형 AI 단계별 기록(srch_cnvrs_log) 최근 n건 + 최근 AI 호출 (12/9)"""
+    limit = max(1, min(limit, 50))
+    logs = conn.execute("""SELECT log_sn, reg_dt, qstn_cn, srch_cnd_cn, srch_trgt_cd, slctn_mnbd_cd, anls_stts_cd, anls_cn,
+                                  kywd_list, mnng_srch_cn, intg_list, grd_cn, slctn_list, ruse_yn, rmrk_cn, rspns_hr_ms
+                           FROM hdp.srch_cnvrs_log ORDER BY log_sn DESC LIMIT %s""", (limit,)).fetchall()
+    calls = conn.execute("""SELECT clot_sn, task_mdl_cd, mdl_lnkg_cd, (scs_yn = 'Y') ok, rspns_hr_ms, left(err_cn, 300) err, task_se_nm, clot_dt
+                            FROM hdp.ai_clot_log ORDER BY clot_sn DESC LIMIT %s""", (limit * 5,)).fetchall()
+    return {"logs": logs, "calls": calls}
+
+
+@router.get("/api/ai/endpoints")
+def ai_endpoints(conn=Depends(_db)):
+    """관리자 점검용: AI 연결 목록 (키 값은 보내지 않음 — 키가 설정돼 있는지만) (12/9)"""
+    rows = conn.execute(G.EP_SQL + " ORDER BY mdl_lnkg_cd").fetchall()
+    return [{"endpoint_id": r["endpoint_id"], "provider": r["provider"], "model_name": r["model_name"], "kind": r["kind"],
+             "status": r["status"], "has_key": bool(G._key(r)), "last_check_ok": r["last_check_ok"], "last_check_ms": r["last_check_ms"]}
+            for r in rows]
+
+
+@router.get("/api/ai/chat-eval")
+def chat_eval(q: str, n: int = 2, interp_ep: str = None, grade_ep: str = None, conn=Depends(_db)):
+    """시험용: 저장 · 기록 없이 근거 고르기를 새로 돌려 등급 방식별(1번 · 여러 번 최댓값 · 평균) 선정 결과 비교 (12/9)
+    interp_ep · grade_ep: 특정 AI 연결로 바로 (모델 비교용)"""
+    return CS.evaluate(conn, q, n_grade=max(1, min(n, 3)), interp_ep=interp_ep, grade_ep=grade_ep)
