@@ -64,7 +64,7 @@ def _card(r):
     return {
         "dataset_id": r["dataset_id"], "offering_id": r["offering_id"], "offering_code": r["offering_cd"],
         "title": r["title"], "organization": r["org_name"], "catalog": r.get("catalog_title"), "channel": r["channel"],
-        "provider_type": r["provider_type"], "category": r["category"],
+        "provider_type": r["provider_type"], "category": r["category"], "categories": r.get("categories") or [],   # 12/18 다중값
         "description": r["description"], "summary": _summary(r["description"]), "keywords": _kw(r["keywords"]), "themes": r["themes"] or [],
         "period": {"start_year": r["temporal_start"], "end_year": r["temporal_end"], "text": r["period_txt"]},
         "updated": r.get("updated_norm"), "persons": r["persons"], "records": r["records"],
@@ -81,8 +81,9 @@ def _facet(pairs):
 # ------------------------------------------------------------------ API-01 검색
 @router.get("/datasets/search")
 def search(q: str = "", category: str = "", topic: str = "", org: str = "", channel: str = "", apply_type: str = "",
+           health_category: str = "", health_theme: str = "",
            year_from: int | None = None, year_to: int | None = None, sort: str = "relevance",
-           page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100), conn=Depends(read_db)):
+           page: int = Query(1, ge=1), size: int = Query(10, ge=1, le=100), conn=Depends(read_db)):
     q = " ".join(q.split())
     if len(q) > MAX_Q:
         raise HTTPException(422, f"검색어는 {MAX_Q}자 이내로 입력해 주세요")
@@ -94,9 +95,11 @@ def search(q: str = "", category: str = "", topic: str = "", org: str = "", chan
         with write_conn() as w:            # 조회는 대기 DB, 이용 기록만 주 DB (A4 설명서 4쪽)
             _event(w, "SEARCH", None, q[:500])
     r = SR.search(conn, q, _split(category), _split(topic), _split(org), year_from, year_to, _split(apply_type), sort,
-                 limit=100000, channel=_split(channel), similar=True)
+                 limit=100000, channel=_split(channel), similar=True,
+                 health_category=_split(health_category), health_theme=_split(health_theme))
     items = r["items"][(page - 1) * size: page * size]
     f = r["facets"]
+    kcd = SR.code_map(conn, "KCD_CHAPTER", short=True)
     return {
         "query": q, "total": r["total"], "page": page, "size": size, "sort": sort,
         "relaxed": None if not r.get("relax") else {"step": r["relax"]["step"], "used_query": r["relax"]["used_q"],
@@ -104,7 +107,9 @@ def search(q: str = "", category: str = "", topic: str = "", org: str = "", chan
         "items": [_card(x) for x in items],
         # 결과가 5건 미만일 때 따로 보여 줄 유사한 데이터셋 (의미검색, 기준값 이상 가까운 순 최대 50건 — 화면은 5건 먼저, 없으면 빈 목록 → 영역 숨김) — 12/8
         "similar": [{**_card(x), "similarity": x["sim"]} for x in r.get("similar") or []],
-        "facets": {"category": _facet(f["category"]), "topic": _facet(f["topic"]), "organization": _facet(f["org"]),
+        "facets": {"category": _facet(f["category"]), "topic": [{**x, "code": kcd.get(x["value"])} for x in _facet(f["topic"])],   # 12/16: 질환 옆 KCD 범위
+                   "organization": _facet(f["org"]),
+                   "health_category": _facet(f["hcat"]), "health_theme": _facet(f["htheme"]),   # 12/15: 데이터 범주 · 보건 주제
                    "channel": _facet(f["channel"]), "apply_type": _facet(f["access"])},
     }
 
@@ -296,17 +301,31 @@ def detail(dataset_id: int, offering_id: int | None = None, version_id: int | No
 
 
 # ------------------------------------------------------------------ API-03 주제 바로가기
+def _cd_desc(conn, group_cd, by="cd"):
+    """코드표 설명 (12/17 V0022 com_cd.expln_cn) — {코드 또는 이름: 설명}, 묶음 설명"""
+    rows = conn.execute(f"""SELECT v.{by} k, v.expln_cn d FROM hdp.com_cd v JOIN hdp.com_cd_group s USING (cd_group_sn)
+                            WHERE s.cd_group_cd = %s AND v.use_yn = 'Y'""", (group_cd,)).fetchall()
+    g = conn.execute("SELECT expln_cn d FROM hdp.com_cd_group WHERE cd_group_cd = %s ORDER BY cd_group_sn DESC LIMIT 1", (group_cd,)).fetchone()
+    return {r["k"]: r["d"] for r in rows}, (g["d"] if g else None)
+
+
 @router.get("/topics")
 def topics(conn=Depends(read_db)):
     r = SR.search(conn, "", limit=100000)
     f = r["facets"]
+    dt, dt_g = _cd_desc(conn, "CATEGORY")             # 12/17: 홈 카드 설명은 코드표에서 (화면 고정 문구 대신)
+    th, th_g = _cd_desc(conn, "HEALTH_THEME", "cd_nm")
     return {
         "total": r["total"],
+        "total_desc": dt_g,
         "groups": [
-            {"key": "category", "label": "구분", "items": [{"value": v, "count": n, "search": {"category": v}} for v, n in f["category"]]},
-            {"key": "topic", "label": "주제", "items": [{"value": v, "count": n, "search": {"topic": v}} for v, n in f["topic"]]},
+            {"key": "category", "label": "구분", "items": [{"value": v, "count": n, "desc": dt.get(v), "search": {"category": v}} for v, n in f["category"]]},
+            {"key": "topic", "label": "질환", "items": [{"value": v, "count": n, "search": {"topic": v}} for v, n in f["topic"]]},
+            {"key": "health_category", "label": "데이터 범주", "items": [{"value": v, "count": n, "search": {"health_category": v}} for v, n in f["hcat"]]},
+            # 12/15: 첫 화면 바로가기 = 보건 주제 (건수 많은 순)
+            {"key": "health_theme", "label": "보건 주제", "desc": th_g, "items": [{"value": v, "count": n, "desc": th.get(v), "search": {"health_theme": v}}
+                                                                   for v, n in sorted(f["htheme"], key=lambda x: -x[1])]},
         ],
-        "note": "보건 범주(17)·질환(KCD 대분류) 값은 준비 중 — 확정되면 같은 형식(groups)에 추가",
     }
 
 

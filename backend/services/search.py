@@ -72,7 +72,7 @@ def _query_vec(conn, text):
     return qv[0], model_id
 
 
-SIMILAR_UNDER = 5    # 결과가 이보다 적으면 '유사한 데이터셋/논문'을 따로 보여 줌 (12/8)
+SIMILAR_UNDER = 5    # (논문만) 결과가 이보다 적으면 '유사한 논문'을 따로 보여 줌 (12/8). 데이터셋은 12/10부터 결과 수와 상관없이 항상
 SIMILAR_MAX = 50     # 유사도 기준값 이상을 가까운 순으로 최대 이만큼 돌려줌 — 화면은 5건 먼저, '더 보기'로 나머지 (12/8)
 
 
@@ -93,10 +93,12 @@ def _embed_params(conn):
 # ------------------------------------------------------------------ 검색 (카드 = 제공 단위)
 CARD_SQL = """
   SELECT s.pvsn_sn offering_id, s.pvsn_cd offering_cd, s.datst_sn dataset_id, d.datst_cd dataset_cd, s.pvsn_cd dataset_code, s.datst_se_cd category,
+         coalesce(s.datst_se_list, ARRAY[s.datst_se_cd]) categories,   -- 12/18 V0023: 데이터 유형 여러 개 (코드표 순)
          d.datst_type_cd dataset_type, d.datst_knd_cd dataset_kind, o.aply_mth_cd access_type_cd, o.acs_url_addr access_url, d.oper_stts_cd lifecycle,
          s.ttl title, s.inst_nm publisher, s.inst_nm org_name, array_to_string(s.kywd_list, ', ') keywords, s.expln_cn description,
          (s.clct_bgng_yr)::int temporal_start, (s.clct_end_yr)::int temporal_end, s.clct_prd_cn period_txt, s.trpr_cnt persons, s.nocs records,
-         s.tpc_list themes, s.cnter_cd channel, s.pvsn_type_cd provider_type, s.dpcn_pvsn_cnt same_data_cnt, s.ptn_cnt_cn patient_txt,
+         s.tpc_list themes, s.hlth_ctgry_list health_categories, s.hlth_tpc_list health_themes,   -- 12/15 V0021: 질환 · 데이터 범주 · 보건 주제
+         s.cnter_cd channel, s.pvsn_type_cd provider_type, s.dpcn_pvsn_cnt same_data_cnt, s.ptn_cnt_cn patient_txt,
          v.ver_seq version_seq, v.datst_ver_sn dataset_version_id, v.aplcn_bgng_dt valid_from, coalesce(v.mdfcn_dt, v.reg_dt) updated_at,
          s.inq_cnt view_cnt, s.aply_cnt apply_cnt, coalesce(s.tbl_cnt, (SELECT count(*) FROM hdp.mtdt_datst_tbl t WHERE t.datst_ver_sn=v.datst_ver_sn)) table_cnt,
          s.thss_cnt paper_cnt, c.ttl catalog_title, s.updt_tmng_nm updated_norm, s.updt_orgtxt_cn updated_raw, d.reg_dt issued_at,
@@ -132,8 +134,22 @@ def strip_suffix(q):
     return " ".join(out)
 
 
+def code_names(conn, group, short=False):
+    """코드표 이름 목록 (정렬 순서, 사용하는 것만) — 필터 값 목록 (12/15 V0021). short = 화면용 짧은 이름(질환)"""
+    nm = "coalesce(v.indct_nm, v.cd_nm)" if short else "v.cd_nm"
+    return [r["nm"] for r in conn.execute(f"""SELECT {nm} nm FROM hdp.com_cd v JOIN hdp.com_cd_group g USING (cd_group_sn)
+                                              WHERE g.cd_group_cd = %s AND v.use_yn = 'Y' ORDER BY v.sort_seq, v.cd""", (group,))]
+
+
+def code_map(conn, group, short=False):
+    """코드표 이름 → 코드 (12/16: 질환 필터 옆에 KCD 범위를 작게 표시)"""
+    nm = "coalesce(v.indct_nm, v.cd_nm)" if short else "v.cd_nm"
+    return {r["nm"]: r["cd"] for r in conn.execute(f"""SELECT {nm} nm, v.cd FROM hdp.com_cd v JOIN hdp.com_cd_group g USING (cd_group_sn)
+                                                     WHERE g.cd_group_cd = %s AND v.use_yn = 'Y'""", (group,))}
+
+
 def search(conn, q="", category=None, topic=None, org=None, year_from=None, year_to=None, access=None, sort="relevance",
-           limit=200, use_ai=False, channel=None, sem_q=None, similar=False):
+           limit=200, use_ai=False, channel=None, sem_q=None, similar=False, health_category=None, health_theme=None):
     """반환: {items, facets, mode, relax, total}. 키워드 검색·0건 넓혀 찾기는 DB 함수 hdp.search_full (검색 시험과 같은 함수)
     의미검색(임베딩)은 대화형 AI 검색에서만 씀 — use_ai=True 는 /ask 만 넘김, sem_q = 임베딩할 원래 질문 (11/24 결정)
     같은 조건이면 언제나 같은 결과(재현성): 결과에 들어갈지는 키워드 규칙 + 고정된 임베딩 모델로만 정하고,
@@ -183,9 +199,13 @@ def search(conn, q="", category=None, topic=None, org=None, year_from=None, year
         r.setdefault("score", 0)
 
     def keep(r, skip=None):
-        if skip != "category" and category and r["category"] not in category:
+        if skip != "category" and category and not set(category) & set(r.get("categories") or []):   # 12/18: 유형 여러 개 — 하나라도 맞으면
             return False
         if skip != "topic" and topic and not set(topic) & set(r["themes"] or []):
+            return False
+        if skip != "hcat" and health_category and not set(health_category) & set(r.get("health_categories") or []):
+            return False
+        if skip != "htheme" and health_theme and not set(health_theme) & set(r.get("health_themes") or []):
             return False
         if skip != "org" and org and (r["org_name"] or "") not in org:
             return False
@@ -195,6 +215,8 @@ def search(conn, q="", category=None, topic=None, org=None, year_from=None, year
             return False
         if skip != "year" and (year_from or year_to):
             s, e = r["temporal_start"], r["temporal_end"]
+            if not s and (r.get("period_txt") or "").strip() == "전체":   # 12/16: 기간이 '전체'(원천 표기)면 어떤 연도 조건에도 포함
+                return True
             if not s:
                 return False
             if year_from and e and e < int(year_from):
@@ -202,16 +224,18 @@ def search(conn, q="", category=None, topic=None, org=None, year_from=None, year
             if year_to and s > int(year_to):
                 return False
         return True
-    def facet(key, vals_of, limit=None, chosen=None):
-        """전체 카탈로그의 값 목록(전체 건수 많은 순, 고정) + 지금 조건의 건수 (0이어도 남김)"""
-        order = [v for v, _ in _count([v for r in all_rows for v in vals_of(r) if v])]
+    def facet(key, vals_of, limit=None, chosen=None, codes=None):
+        """값 목록: 코드표가 있으면 코드표 전체 순서(12/15 — 데이터에 없는 값도 0건으로), 없으면 전체 카탈로그 건수 순 + 지금 조건의 건수"""
+        order = list(codes) if codes else [v for v, _ in _count([v for r in all_rows for v in vals_of(r) if v])]
         if limit:
             order = order[:limit] + [v for v in (chosen or []) if v in order[limit:]]
         now = dict(_count([v for r in rows if keep(r, key) for v in vals_of(r) if v]))
-        return [(v, now.get(v, 0)) for v in order]
+        return sorted([(v, now.get(v, 0)) for v in order], key=lambda x: -x[1])   # 12/18: 건수 많은 순(같으면 코드표 순) — 0건은 맨 뒤
     facets = {
-        "category": facet("category", lambda r: [r["category"]]),
-        "topic": facet("topic", lambda r: r["themes"] or []),
+        "category": facet("category", lambda r: r.get("categories") or [], codes=code_names(conn, "CATEGORY")),   # 12/18: 유형마다 셈
+        "topic": facet("topic", lambda r: r["themes"] or [], codes=code_names(conn, "KCD_CHAPTER", short=True)),
+        "hcat": facet("hcat", lambda r: r.get("health_categories") or [], codes=code_names(conn, "HEALTH_CATEGORY")),
+        "htheme": facet("htheme", lambda r: r.get("health_themes") or [], codes=code_names(conn, "HEALTH_THEME")),
         "org": facet("org", lambda r: [r["org_name"]], 12, org),
         "access": facet("access", lambda r: [r["access_type"]]),
         "channel": facet("channel", lambda r: [r["channel"]]),
@@ -226,7 +250,9 @@ def search(conn, q="", category=None, topic=None, org=None, year_from=None, year
     items.sort(key={"latest": lambda r: -(r["issued_at"].timestamp() if r.get("issued_at") else 0),
                     "views": lambda r: -(r["view_cnt"] or 0)}.get(sort, lambda r: -r["score"]))
     sim_items = []
-    if similar and terms_of(q) and len(items) < SIMILAR_UNDER:
+    # 12/10: 결과 수와 상관없이 항상 — 의학용어(예: 영문 병명 · 약어)는 메타데이터에 낱말이 없어 키워드 검색에 안 걸리는 경우가 많아
+    #        의미가 가까운 데이터셋을 결과 아래 따로 보여 줌 (본 결과 건수 · 순서에는 섞지 않음)
+    if similar and terms_of(q):
         sim_items = _similar(conn, q, all_rows, {r["offering_id"] for r in items}, keep)
     return {"items": items[:limit], "total": len(items), "facets": facets, "mode": mode, "relax": relax, "similar": sim_items}
 

@@ -62,13 +62,16 @@ export default function Home() {
   }, []);
   const grp = (k) => tp?.groups?.find((g) => g.key === k)?.items || [];
   const cnt = (k, v) => grp(k).find((x) => x.value === v)?.count;
-  const topics = grp("topic").slice(0, 4).map((x) => [x.value, x.count]);
+  const dsc = (k, v) => grp(k).find((x) => x.value === v)?.desc || "";   // 12/17: 카드 설명은 API(코드표 설명)에서
+  const topics = grp("health_theme").slice(0, 4).map((x) => [x.value, x.count, x.desc || ""]);   // 12/15: 13개 주제 → 보건 주제
   const RES = [
-    ["search", "전체 데이터셋", "등록된 임상·공공 보건의료 데이터셋을 한 곳에서 찾습니다.", s?.datasets, "건", "/search?tab=dataset"],
-    ["hub", "임상데이터", "병원 EMR·CDW 등 의료기관이 보유·제공하는 데이터", cnt("category", "임상"), "건", filterLink("category", "임상")],
-    ["activity", "공공데이터", "질병관리청·건강보험공단 등 공공기관 보유 데이터", cnt("category", "공공"), "건", filterLink("category", "공공")],
-    ...topics.map(([t, n], i) => [["db", "flask", "users", "doc"][i], t, `주제 '${t}'로 분류된 데이터셋`, n, "건", filterLink("topic", t)]),
-    ["globe", "참여 공급 기관", "데이터를 공급하는 의료기관·공공기관을 지도로 봅니다.", s?.organizations, "곳", "/datamap"],
+    ["search", "전체 데이터셋", tp?.total_desc || "", s?.datasets, "건", "/search?tab=dataset"],
+    // 12/15: 전체 · 임상 · 공공 · R&D + 보건 주제 건수 상위 4 (참여 공급 기관 카드 뺌)
+    ["hub", "임상데이터셋", dsc("category", "임상"), cnt("category", "임상"), "건", filterLink("category", "임상")],
+    ["activity", "공공데이터셋", dsc("category", "공공"), cnt("category", "공공"), "건", filterLink("category", "공공")],
+    ["flask", "R&D 데이터셋", dsc("category", "R&D"),   // 12/16: 설명 뺌 → 12/17 코드표 설명(지금 비어 있음)
+     cnt("category", "R&D"), "건", filterLink("category", "R&D")],
+    ...topics.map(([t, n, d], i) => [["db", "users", "doc", "globe"][i], t, d, n, "건", filterLink("health_theme", t)]),
   ];
   return (
     <>
@@ -80,8 +83,10 @@ export default function Home() {
             <p className="hero-p">표준 메타데이터로 데이터를 찾고, 그 데이터로 나온 논문과 연구자를 확인한 뒤, 신청과 연구계획서 작성까지 한 곳에서 합니다.</p>
             <SearchBox tab={tab} setTab={setTab} q={q} setQ={setQ} />
             {/* 주제어로 찾기 (12/1, 12/9 이름 바꿈 · 건수 표시 안 함) — 추천 검색어(인기 검색어 API P1 보류) 자리에 API-03 주제 바로가기. 누르면 주제 필터가 걸린 결과 */}
-            {grp("topic").length > 0 && <div className="hot"><b>주제어로 찾기</b>{grp("topic").filter((x) => x.count > 0).map((x) => (
-              <a key={x.value} onClick={() => go(filterLink("topic", x.value))}>{x.value}</a>))}</div>}
+            {/* 12/15 일단 숨김
+            {grp("health_theme").length > 0 && <div className="hot"><b>주제어로 찾기</b>{grp("health_theme").filter((x) => x.count > 0).map((x) => (
+              <a key={x.value} onClick={() => go(filterLink("health_theme", x.value))}>{x.value}</a>))}</div>}
+            */}
           </div>
           <aside className="hero-side">
             <div className="hs-h"><b>연계 서비스</b><span>외부 사이트</span></div>
@@ -100,7 +105,7 @@ export default function Home() {
           {[
             ["db", "등록 데이터셋", fmtN(s?.datasets), "건", "", "/search?tab=dataset", "search"],
             ["hub", "참여 공급 기관", fmtN(s?.organizations), "곳", "데이터를 공급하는 의료기관·공공기관", on("datamap") ? "/datamap" : "/search?tab=dataset", "search"],
-            ["book", "데이터 활용 논문", fmtN(s?.papers_reviewed), "편", `검수 완료 기준 · 자동 분류 포함 ${fmtN(s?.papers)}편`, "/search?tab=research", "search"],
+            ["book", "데이터 활용 논문", fmtN(s?.papers), "편", "PubMed·KCI 논문 중 해당 포털 등록 데이터셋을 활용한 논문", "/search?tab=research", "search"],   // 12/15: 상세 '이 데이터셋으로 연구된 논문'과 같은 기준(자동 분류 포함)
           ].map(([ic, k, v, u, sub, link, f]) => (
             <a key={k} className={`kpi kpi-link ${on(f) ? "" : "soon"}`} title={on(f) ? undefined : SOON} onClick={() => on(f) && go(link)}>
               <span className="kic"><Icon n={ic} /></span>

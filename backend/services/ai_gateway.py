@@ -12,6 +12,7 @@
   * 임베딩은 대체하지 않는다: 모델마다 벡터 공간이 달라 섞으면 검색이 망가지기 때문 (바꿀 때는 전체 재임베딩).
 """
 import json
+import logging
 import math
 import os
 import re
@@ -387,6 +388,9 @@ def _stream_anthropic(ep, key, system, user, p):
                 yield j["delta"].get("text") or ""
             elif j.get("type") == "error":
                 raise AIError(f"Claude 스트리밍 오류: {(j.get('error') or {}).get('message')}")
+            elif j.get("type") == "message_delta" and (j.get("delta") or {}).get("stop_reason") == "max_tokens":
+                # 12/10: 답변이 max_tokens 에서 잘림 — 화면에는 잘린 글이 그대로 감. 설정(업무 모델 호출 설정)을 늘려야 함
+                logging.getLogger("hdp.ai").warning("Claude 답변이 max_tokens(%s)에서 잘림: %s", body["max_tokens"], ep.get("endpoint_id"))
 
 
 STREAM = {"nvidia": _stream_openai, "openai_compat": _stream_openai, "gemini": _stream_gemini, "anthropic": _stream_anthropic}

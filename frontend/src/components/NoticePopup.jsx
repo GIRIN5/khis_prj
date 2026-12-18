@@ -9,6 +9,12 @@ function hiddenToday(id) {
   try { return localStorage.getItem(hideKey(id)) === today(); } catch { return false; }
 }
 
+// 12/10: 한 번 닫으면 같은 브라우저 창(탭)에서는 홈에 다시 와도 띄우지 않음
+const closedKey = (id) => `hdp.notice.closed.${id}`;
+function closedNow(id) {
+  try { return sessionStorage.getItem(closedKey(id)) === "1"; } catch { return false; }
+}
+
 export default function NoticePopup() {
   const [n, setN] = useState(null);
   const [skip, setSkip] = useState(false);
@@ -19,7 +25,7 @@ export default function NoticePopup() {
   useEffect(() => {
     fetch("/api/v1/notice").then((r) => r.json()).then((j) => {
       const d = j?.data;
-      if (d && !hiddenToday(d.noticeId)) setN(d);
+      if (d && !hiddenToday(d.noticeId) && !closedNow(d.noticeId)) setN(d);
     }).catch(() => {});
   }, []);
 
@@ -46,6 +52,7 @@ export default function NoticePopup() {
   };
   const close = () => {
     if (skip) { try { localStorage.setItem(hideKey(n.noticeId), today()); } catch { /* 저장 못 해도 닫기만 */ } }
+    try { sessionStorage.setItem(closedKey(n.noticeId), "1"); } catch { /* 저장 못 해도 닫기만 */ }
     setN(null);
   };
   return (

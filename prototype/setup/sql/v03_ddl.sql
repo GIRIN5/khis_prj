@@ -1112,7 +1112,7 @@ COMMENT ON COLUMN ai.train_set.items_json IS '항목 (작은 세트만, 큰 세�
 CREATE VIEW meta.v_value AS
 SELECT d.dataset_cd, o.offering_cd, v.dataset_version_id, v.version_no, v.status_cd AS version_status,
        a.attr_cd, a.class_cd, a.label_ko, m.value_no,
-       COALESCE(cv.code_nm, og.org_nm, m.value_txt, trim(trailing '.' FROM trim(trailing '0' FROM m.value_num::text)),
+       COALESCE(cv.code_nm, og.org_nm, m.value_txt, trim_scale(m.value_num)::text,
                 m.value_dt::text || COALESCE(' ~ ' || m.value_end_dt::text, ''), m.value_uri) AS value_disp,
        m.raw_value, m.origin_cd, m.fill_status_cd, m.is_preferred, m.review_cd, m.value_id
 FROM meta.metadata_value m

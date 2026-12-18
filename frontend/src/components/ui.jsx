@@ -65,6 +65,24 @@ export function Badge({ t, tone, children, title }) {
 export const AiBadge = ({ children = "AI" }) => <span className="badge ai"><Icon n="sparkle" className="ic" style={{ width: 12, height: 12 }} />{children}</span>;
 export const Chip = ({ children }) => <span className="chip">{children}</span>;
 export const Empty = ({ title, children }) => <div className="empty">{title && <div className="big">{title}</div>}{children}</div>;
+// 번호형 페이지 (12/10) — 10쪽씩 묶어 보여 줌: « ‹ 1 2 … 10 › ». 쪽이 1개뿐이면 그리지 않음. page는 1부터
+export function Pager({ page, total, size = 10, onGo }) {
+  const last = Math.max(1, Math.ceil((total || 0) / size));
+  if (last <= 1) return null;
+  const from = Math.floor((page - 1) / 10) * 10 + 1;
+  const to = Math.min(last, from + 9);
+  const nums = [];
+  for (let n = from; n <= to; n += 1) nums.push(n);
+  const b = (label, n, aria, dis) => <button type="button" className="pg-btn" aria-label={aria} disabled={dis} onClick={() => onGo(n)}>{label}</button>;
+  return (
+    <nav className="pager" aria-label="페이지">
+      {b("«", 1, "처음", page === 1)}{b("‹", Math.max(1, from - 1), "이전 10쪽", from === 1)}
+      {nums.map((n) => <button key={n} type="button" className={`pg-btn${n === page ? " on" : ""}`} aria-current={n === page ? "page" : undefined} onClick={() => onGo(n)}>{n}</button>)}
+      {b("›", Math.min(last, to + 1), "다음 10쪽", to === last)}{b("»", last, "끝", page === last)}
+    </nav>
+  );
+}
+
 export const Spinner = ({ ai }) => <span className={`spinner ${ai ? "ai" : ""}`} />;
 
 export function Btn({ kind = "", size = "", icon, children, className = "", ...rest }) {

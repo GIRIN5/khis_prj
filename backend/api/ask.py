@@ -35,7 +35,10 @@ ASK_SYSTEM = """보건의료데이터 중개포털의 검색 도우미. 아래 [
 수치는 근거 목록에 적힌 값만 쓰고, 여러 값을 더하거나 계산해 새 숫자를 만들지 않는다. 근거 목록의 개수('총 n개')나 '가장 많이 활용되는'처럼 목록에 없는 평가도 쓰지 않는다.
 
 형식 — 화면이 이 형식으로 나눠 보여 주므로 반드시 아래 순서와 모양을 지킨다:
-1) 맨 첫 줄: '[요약] '으로 시작하는 한 문장. 이번 질문에 대한 직접 답(어떤 성격의 데이터가 맞는지, 무엇부터 보면 좋은지). D번호와 개수('총 n개')는 쓰지 않는다. 이전 답변의 문장을 되풀이하지 않는다.
+1) 맨 첫 줄: '[요약] '으로 시작하는 한 단락(4~6문장, 줄바꿈 없이 한 줄로). 이번 질문에 대한 직접 답 (12/17 풍부하게):
+   ① 질문 주제의 배경 — 근거 목록 논문의 '요약' · '초록'에 적힌 사실(정의 · 특징 · 위험 요인 · 진단 · 치료 · 현황 등)만 1~3문장. 연구 결과 수치는 '~연구에서'처럼 그 연구 대상임을 밝힌다. 논문에 배경 사실이 없으면 ①은 쓰지 않는다
+   ② 어떤 성격의 데이터가 맞는지 ③ 무엇부터 보면 좋은지.
+   일반 상식 · 다른 출처 내용은 쓰지 않는다. 출처 번호 · 논문 제목은 쓰지 않는다. D번호와 개수('총 n개')는 쓰지 않는다. 이전 답변의 문장을 되풀이하지 않는다.
 2) 빈 줄 하나, 그다음 질문에 맞는 데이터셋을 최대 5개(6개 이상 쓰지 않는다, 같은 번호를 두 번 쓰지 않는다). 맞는 것만 쓰고 개수를 채우려고 관계가 먼 데이터를 넣지 않는다. 맞는 게 없으면 1)만 쓴다 — 이때 [요약]은 질문에 맞는 데이터셋은 찾지 못했다는 것과, 논문이 있으면 관련 논문을 참고하라는 것을 한 문장으로.
    데이터셋 하나는 한 줄: '- [D번호] ' 다음에 같은 줄로 설명 2~3문장을 꼭 쓴다(설명 없이 번호만 쓰면 안 됨).
    - 데이터셋 이름·기관명은 쓰지 않는다 — 화면이 번호로 이름·기관을 채워 바로 위에 보여 줌. 설명은 이름이 아니라 내용으로 시작한다.
@@ -43,19 +46,17 @@ ASK_SYSTEM = """보건의료데이터 중개포털의 검색 도우미. 아래 [
    - 근거 목록의 설명 · 키워드 · '상세' 줄에 있는 사실만 쓴다. 없는 항목은 건너뛴다(지어내지 않음).
    - '다양한 연구에 활용 가능'처럼 막연한 말로 채우지 않는다.
    데이터셋 사이는 빈 줄 하나.
-3) 마지막에 '관련 연구:' 줄과 논문 제목(영어 원문 그대로, 1~2개). 없으면 생략.
+3) 논문 제목 · '관련 연구' 줄은 쓰지 않는다 — 근거 논문은 화면이 따로 목록으로 보여 줌 (12/9).
 
 예시(모양만 참고 — 문장 · 내용을 베끼지 말고 이번 근거 목록으로 쓴다):
-[요약] (이번 질문에 대한 한 문장 답)
+[요약] (이번 질문에 대한 4~6문장 답 — 한 줄로)
 
 - [D1] 2013~2024년 법정 신고된 결핵 환자의 인적 사항 · 진단 · 치료 결과를 담은 자료입니다. 연도 · 지역별 발생 추이와 치료 성공률 분석에 쓸 수 있어, 국내 결핵 현황을 묻는 이번 질문에 가장 직접 맞습니다.
 
 - [D4] 2015~2021년 공동(cavity) 병변이 있는 성인 결핵 환자 7,382명의 임상 데이터입니다. 영상 · 검사 소견과 치료 경과가 있어 중증 결핵의 예후 연구에 적합합니다.
 
-관련 연구:
-- Tuberculosis notification trends in Korea
 
-데이터셋 ID·코드·URL·표(|)는 쓰지 않는다. 한국어, 1,600자 이내.
+데이터셋 ID·코드·URL·표(|)는 쓰지 않는다. 한국어, 2,200자 이내.
 [이전 대화]가 있으면 그 흐름을 이어 받는 질문으로 이해하고 답하되, 사실은 이번 [근거 목록]에서만 가져온다."""
 
 
@@ -140,9 +141,23 @@ def _prepare(conn, q, hist=()):
                 lines.append(f"    상세: {f}")
         except Exception:  # noqa: BLE001 - 상세를 못 읽어도 답변은 진행
             pass
-    for p in (linked + out["papers"])[:8]:
+    refs, seen = [], set()               # 근거 논문 (같은 논문 한 번만) — 요약의 배경 사실은 이 논문들의 요약 · 초록에서만 (12/17)
+    for p in linked + out["papers"]:
+        k2 = (p.get("source"), p.get("pmid"))
+        if k2 not in seen:
+            seen.add(k2); refs.append(p)
+    refs = refs[:8]
+    abst = {}
+    if refs:                              # 배경 사실은 논문 초록에서만 — 앞 500자 (12/17)
+        for a in conn.execute("SELECT src_cd, src_idntf_no, left(abst_cn, 500) a FROM hdp.rsch_ltrt WHERE src_idntf_no = ANY(%s)",
+                              ([p["pmid"] for p in refs],)).fetchall():
+            abst[(a["src_cd"], a["src_idntf_no"])] = a["a"]
+    for k, p in enumerate(refs, 1):
+        a = (abst.get((p.get("source"), p.get("pmid"))) or "").replace("\n", " ")
         lines.append(f'- 논문: {p["title"]} ({p.get("journal") or ""}, {p.get("pub_year") or ""})'
-                     + (f' | 사용 데이터: {p["dataset_title"]}' if p.get("dataset_title") else ""))
+                     + (f' | 사용 데이터: {p["dataset_title"]}' if p.get("dataset_title") else "")
+                     + (f' | 요약: {p["ai_summary"]}' if p.get("ai_summary") else "")
+                     + (f' | 초록: {a}' if a else ""))
     prev = ""
     if hist:
         prev = "[이전 대화 — 참고만, 근거는 아래 목록만]\n" + "\n".join(f"질문: {h['q']}\n답변: {h['a']}" for h in hist) + "\n\n"
@@ -243,3 +258,15 @@ def chat_eval(q: str, n: int = 2, interp_ep: str = None, grade_ep: str = None, c
     """시험용: 저장 · 기록 없이 근거 고르기를 새로 돌려 등급 방식별(1번 · 여러 번 최댓값 · 평균) 선정 결과 비교 (12/9)
     interp_ep · grade_ep: 특정 AI 연결로 바로 (모델 비교용)"""
     return CS.evaluate(conn, q, n_grade=max(1, min(n, 3)), interp_ep=interp_ep, grade_ep=grade_ep)
+
+
+@router.post("/api/dev/save-capture")
+def dev_save_capture(name: str, b: dict = Body(...)):
+    """개발 PC 전용(임시, 12/9): 화면 캡처용 API 응답 묶음을 _xfer/{name}.json 으로 저장 — 운영(APP_ENV=prod)에서는 막힘"""
+    from pathlib import Path
+    from backend.core import config as _cfg
+    if _cfg.IS_PROD or not re.fullmatch(r"[\w-]{1,40}", name):
+        raise HTTPException(404)
+    p = Path(__file__).resolve().parents[2] / "_xfer" / f"{name}.json"
+    p.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+    return {"saved": str(p.name), "bytes": p.stat().st_size}

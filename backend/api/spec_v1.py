@@ -163,7 +163,7 @@ def datasets_search(request: Request, conn=Depends(read_db)):
     if sort not in SORTS:
         raise ApiError("ERR_INVALID_PARAM_VALUE", "sort")
     page = _int(request, "page", 1, None, 1)
-    size = _int(request, "size", 1, 100, 20)
+    size = _int(request, "size", 1, 100, 10)        # 12/10: 기본 10건(번호형 페이지)
     y1, y2 = _int(request, "yearFrom", 1900, 2100), _int(request, "yearTo", 1900, 2100)
     if y1 and y2 and y1 > y2:
         raise ApiError("ERR_PARAM_OUTOF_RANGE", "yearFrom")

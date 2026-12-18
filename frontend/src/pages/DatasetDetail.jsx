@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { go } from "../router";
 import { useCart } from "../store";
-import { Badge, Btn, Empty, Icon, Overlay, Spinner } from "../components/ui";
+import { Badge, Btn, Empty, Icon, Overlay, Pager, Spinner } from "../components/ui";
 import { on, SOON } from "../features";
 import { CHANNEL_KO, fmtN, KwChip, PaperCard, ResearcherDrawer } from "../components/Catalog";
 
@@ -15,6 +15,7 @@ export default function DatasetDetail({ route }) {
   const [d, setD] = useState(null);
   const [papers, setPapers] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [pPage, setPPage] = useState(1);
   const [codeSet, setCodeSet] = useState(null);
   const [who, setWho] = useState(null);   // 저자 누르면 그 연구자의 논문 (연구정보와 같은 동작)
   const { has, toggle } = useCart();
@@ -23,7 +24,7 @@ export default function DatasetDetail({ route }) {
     if (vid) p.set("version_id", vid);
     if (oid) p.set("offering_id", oid);
     setD(null);
-    api(`/api/web/datasets/${id}?${p}`).then((x) => { setD(x); setPapers(x.papers?.items || []); }).catch(() => setD({ error: true }));
+    api(`/api/web/datasets/${id}?${p}`).then((x) => { setD(x); setPapers(x.papers?.items || []); setPPage(1); }).catch(() => setD({ error: true }));
   }, [id, vid, oid]);
   if (!d) return <div className="content"><Empty><Spinner /> 불러오는 중…</Empty></div>;
   if (d.error) return <div className="content"><Empty title="데이터셋을 찾을 수 없습니다" /></div>;
@@ -47,9 +48,11 @@ export default function DatasetDetail({ route }) {
     if (portal) { if (!inCart) toggle({ dataset_id: id, title, org_nm: d.organization }); go("/apply"); }
     else if (ac.url) window.open(ac.url, "_blank");
   };
-  const more = () => {
+  // 12/10: 논문은 번호형 페이지 · 10편씩 — 1쪽은 상세 응답에 함께 옴, 다음 쪽부터 따로 받음 (더 보기로 늘리면 아래 '관련 데이터셋'이 한없이 밀려남)
+  const goPapers = (n) => {
     setBusy(true);
-    api(`/api/v2/datasets/${id}/papers?offset=${papers.length}&limit=20`).then((r) => setPapers([...papers, ...r.items])).finally(() => setBusy(false));
+    api(`/api/v2/datasets/${id}/papers?offset=${(n - 1) * 10}&limit=10`).then((r) => { setPapers(r.items); setPPage(n);
+      document.getElementById("papers")?.scrollIntoView({ block: "start", behavior: "smooth" }); }).finally(() => setBusy(false));
   };
   return (
     <>
@@ -57,7 +60,7 @@ export default function DatasetDetail({ route }) {
         <div className="crumbs"><a onClick={() => go("/home")}>홈</a> › <a onClick={() => history.back()}>검색</a> › 데이터셋 상세</div>
         <div className="row">
           {d.provider_type && <Badge>{d.provider_type}</Badge>}
-          <Badge tone={`cat-${d.category}`}>{d.category}</Badge>
+          {(d.categories?.length ? d.categories : [d.category]).map((c) => <Badge key={c} tone={`cat-${c}`}>{c}</Badge>)}   {/* 12/18 다중값 */}
           {d.channel && <Badge tone="info"><Icon n="link" style={{ width: 12, height: 12 }} />{CHANNEL_KO[d.channel] || d.channel}</Badge>}
         </div>
         <h1>{title}</h1>
@@ -89,9 +92,9 @@ export default function DatasetDetail({ route }) {
             </div>}
 
             <div className="card" id="papers"><h3>이 데이터로 연구된 논문{pc.total > 0 && <span className="cnt">{fmtN(pc.total)}편</span>}</h3>
-              {papers.length ? <div className="plist2">{papers.map((p) => <PaperCard key={`${p.source}-${p.pmid}`} p={p} self={id} onAuthor={setWho} />)}</div>
+              {papers.length ? <div className="plist2" style={busy ? { opacity: 0.5 } : undefined}>{papers.map((p) => <PaperCard key={`${p.source}-${p.pmid}`} p={p} self={id} onAuthor={setWho} />)}</div>
                 : <div className="muted">아직 연결된 논문이 없습니다.</div>}
-              {pc.total > papers.length && <div className="row center mt"><Btn size="sm" disabled={busy} onClick={more}>{busy ? "불러오는 중…" : `더 보기 (${fmtN(pc.total - papers.length)}편 남음)`}</Btn></div>}
+              <Pager page={pPage} total={pc.total} size={10} onGo={goPapers} />
             </div>
 
             {d.related?.length > 0 && <div className="card"><h3>관련 데이터셋</h3>
@@ -113,7 +116,7 @@ export default function DatasetDetail({ route }) {
                 {(ac.irb || ac.cost) && <><dt>IRB · 비용</dt><dd>{[ac.irb && `IRB ${ac.irb}`, ac.cost].filter(Boolean).join(" · ")}</dd></>}
                 {ac.restriction && <><dt>제한 정보</dt><dd>{ac.restriction}</dd></>}
                 {ac.guide_title && <><dt>자료집</dt><dd>{ac.guide_title}</dd></>}
-                <dt>이용 절차</dt><dd>{portal ? "① 활용 신청서·연구계획서 작성 → ② 심의(DRB/IRB) → ③ 승인 후 데이터 제공" : `① 제공기관에 신청 → ② 기관 검토·심의 → ③ 승인 후 데이터 제공.${on("apply") ? " 담기를 하면 이 포털에서 연구계획서 근거로 쓸 수 있습니다." : ""}${ac.url_source === "창구 기본" ? " 신청 버튼은 제공 창구의 안내 화면으로 연결됩니다." : ""}`}</dd>
+                {ac.apply_guide && <><dt>이용 절차</dt><dd style={{ whiteSpace: "pre-line" }}>{ac.apply_guide}</dd></>}   {/* 12/15: 고정 문구 대신 데이터셋별 신청 절차 (정의서 D-01-18) */}
               </dl>
             </div>
             {(d.structure.parent || d.structure.children.length > 0) && <div className="side-card"><h4>자료 묶음</h4>

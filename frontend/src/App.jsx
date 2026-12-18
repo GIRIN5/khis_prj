@@ -172,7 +172,7 @@ function Shell() {
           {!admin ? <TopNav cur={cur} admin={admin} /> : <nav className="gnav"><a className="on">관리자</a></nav>}
           <div className="hdr-right">
             {!admin && <QuickSearch />}
-            {on("admin") && <span className="ai-pill" title={`AI 상태: ${aiText}${w?.endpoint_id ? ` (업무모델 ${w.model_nm} → 연결 ${w.endpoint_id})` : ""}`}>
+            {on("admin") && admin && <span className="ai-pill"   /* 12/15: 일반 화면 머리글에서는 숨김, 관리자 화면에서만 */ title={`AI 상태: ${aiText}${w?.endpoint_id ? ` (업무모델 ${w.model_nm} → 연결 ${w.endpoint_id})` : ""}`}>
               <span className={`dot ${aiTone}`} />AI
             </span>}
             {!admin && on("apply") && (
@@ -198,7 +198,7 @@ function Shell() {
       {/* 대화형 AI 검색 화면에서는 같은 기능이 화면 자체라 떠 있는 도우미 버튼을 숨김 (입력창과 겹침, 11/26) */}
       {!admin && on("ai_search") && !(route.path === "/search" && route.query.tab === "ai") && <AiAssistant />}
       {cartOpen && <CartPanel onClose={() => setCartOpen(false)} />}
-      {!admin && <NoticePopup />}
+      {!admin && route.path === "/home" && <NoticePopup />}   {/* 공지 팝업은 홈(SCR-01)에서만 (12/10) */}
       <Toasts />
     </div>
   );

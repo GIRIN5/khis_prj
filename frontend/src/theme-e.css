@@ -183,6 +183,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 17
 .fgroup .ft { font-size: 14px; color: var(--ink); }
 .fopt { font-size: 15px; padding: 5px 0; }
 .fopt .n { background: #fff; border-radius: 100px; }
+.fopt.zero .n { background: transparent; }
 .ds-list { gap: 12px; }
 .dcard { border-radius: 20px; border: 1px solid var(--border); box-shadow: none; padding: 18px 24px; }   /* 12/7 높이 줄임 (26px 28px → 18px 24px) */
 .dcard:hover { border-color: var(--accent); transform: none; }

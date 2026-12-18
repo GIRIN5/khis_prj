@@ -73,7 +73,7 @@ def _load(conn):
     if _cache["sig"] == sig:
         return _cache["docs"]
     rows = conn.execute("""
-        SELECT s.pvsn_sn offering_id, s.datst_sn dataset_id, s.ttl title, s.inst_sn org_id, s.inst_nm org_nm, s.thss_cnt paper_cnt, (s.clct_bgng_yr)::int temporal_start, (s.clct_end_yr)::int temporal_end, s.trpr_cnt persons, s.tpc_list themes, s.kywd_list keywords, s.expln_cn description_txt,
+        SELECT s.pvsn_sn offering_id, s.datst_sn dataset_id, s.ttl title, s.inst_sn org_id, s.inst_nm org_nm, s.thss_cnt paper_cnt, (s.clct_bgng_yr)::int temporal_start, (s.clct_end_yr)::int temporal_end, s.trpr_cnt persons, s.hlth_tpc_list themes, s.kywd_list keywords, s.expln_cn description_txt,
                s.embd_vctr embedding, coalesce(d.up_datst_sn, d.datst_sn) series_id
           FROM hdp.srch_doc s JOIN hdp.mtdt_datst d ON d.datst_sn = s.datst_sn
          WHERE d.oper_stts_cd = '운영'""").fetchall()

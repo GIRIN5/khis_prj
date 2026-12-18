@@ -209,7 +209,7 @@ def attrs(conn, active_only=True):
 VALUE_SQL = """
 SELECT m.vl_sn value_id, m.datst_ver_sn dataset_version_id, m.atrb_sn attribute_id, m.pvsn_sn offering_id, m.vl_seq value_no, m.lang_cd, m.vl_cn value_txt, m.vl_cnt value_num, to_date(m.vl_ymd, 'YYYYMMDD') value_dt, to_date(m.vl_end_ymd, 'YYYYMMDD') value_end_dt, m.vl_url_addr value_uri, m.cd_sn code_value_id, m.inst_sn org_id, m.orgtxt_cn raw_value, m.vl_src_cd origin_cd, m.stsf_stts_cd fill_status_cd, (m.rprs_yn = 'Y') is_preferred, m.rvw_stts_cd review_cd, m.rmrk_cn note_txt, m.bss_doc_sn evidence_doc_id, m.bss_pstn_cn evidence_loc_txt, m.bss_orgtxt_cn evidence_quote_txt, m.reg_dt created_at, m.rgtr_id created_by, a.atrb_cd attr_code, a.cls_cd class_name, a.korn_nm label_ko, a.rdf_atrb_nm rdf_property, a.vl_type_cd value_type,
        pa.indct_seq display_order, pa.rqt_level_cd requirement, cv.cd code,
-       COALESCE(cv.cd_nm, og.inst_nm, m.vl_cn, trim(trailing '.' from trim(trailing '0' from m.vl_cnt::text)),
+       COALESCE(cv.cd_nm, og.inst_nm, m.vl_cn, trim_scale(m.vl_cnt)::text,
                 to_date(m.vl_ymd, 'YYYYMMDD')::text || COALESCE(' ~ ' || to_date(m.vl_end_ymd, 'YYYYMMDD')::text, ''), m.vl_url_addr) AS value,
        o.pvsn_cd offering_cd, m.bss_doc_sn doc_id, sd.file_nm file_name, m.bss_pstn_cn evidence_loc,
        CASE WHEN m.bss_doc_sn IS NULL THEN 0 ELSE 1 END evidence_cnt,

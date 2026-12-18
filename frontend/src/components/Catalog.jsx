@@ -59,7 +59,8 @@ export function DatasetCard({ d }) {
     <div className="dcard dcard2 dcard3" onClick={() => go(dsLink(d))}>
       <div className="body">
         <div className="top">
-          <Badge tone={`cat-${d.category}`}>{d.category}</Badge>
+          {d.provider_type && <Badge>{d.provider_type}</Badge>}   {/* 12/18 제공 유형(단독 · 결합 · 공통) */}
+          {(d.categories?.length ? d.categories : [d.category]).map((c) => <Badge key={c} tone={`cat-${c}`}>{c}</Badge>)}
         </div>
         <div className="ttl">{d.title}</div>
         <div className="sub"><Icon n="hub" />{d.org_name || "-"} · 수집 기간 {period(d.temporal_start, d.temporal_end)}{d.persons ? ` · 대상자 ${fmtN(d.persons)}명` : ""}</div>

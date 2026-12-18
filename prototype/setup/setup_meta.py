@@ -141,7 +141,7 @@ def _insert_values(conn, vid, d, attr, doc_of, stats, scope_note=None, preferred
             fill = "확보"
         parts = [val]
         if val and v["attr_code"] == "DS_KEYWORD":
-            parts = [p.strip() for p in re.split(r"[,;/]", str(val)) if p.strip()]
+            parts = [p.strip() for p in re.split(r"[,;/#]", str(val)) if p.strip()]   # 12/15: 의데중 일부는 '#키워드#키워드' 형식
         doc = doc_of(v["doc"])
         for i, p in enumerate(parts, 1):
             col, prob = M.typed(conn, a, p, v["raw"])

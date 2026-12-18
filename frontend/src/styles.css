@@ -691,6 +691,8 @@ body { background: var(--bg); font-size: 14.5px; }
 .fopt { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; font-size: 13.5px; }
 .fopt input { margin: 0; }
 .fopt .n { margin-left: auto; font-size: 11.5px; background: var(--surface-2); color: var(--muted); border-radius: 10px; padding: 0 7px; }
+.fopt.zero { color: #b8c2d3; cursor: default; }   /* 12/15: 0건 — 글자 · 건수 연하게 */
+.fopt.zero .n { background: transparent; color: #b8c2d3; }
 .fyears { display: flex; gap: 6px; align-items: center; } .fyears input { width: 80px; }
 .ds-list { display: flex; flex-direction: column; gap: 12px; }
 .ds-list.grid { display: grid; grid-template-columns: repeat(2, 1fr); }
@@ -945,7 +947,10 @@ body { background: var(--bg); font-size: 14.5px; }
 
 /* 0건 넓혀 찾기 안내 (11/24) */
 .relax-note { margin: -4px 0 12px; padding: 9px 14px; border-radius: 8px; background: #fff7e6; border: 1px solid #f5d9a8; color: #7a4b00; font-size: 13.5px; }
-.sim-h { font-size: 15px; font-weight: 700; margin: 22px 0 10px; }   /* 결과가 적을 때 비슷한 데이터셋·논문 (12/8) */
+/* 결과가 적을 때 비슷한 데이터셋·논문 (12/8) — 검색 결과와 구분: 위 여백 + 구분선 + 한 줄 설명 (12/10) */
+.sim-sec { margin-top: 32px; padding-top: 22px; border-top: 1px solid var(--line, #E3E7EE); }
+.sim-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; font-size: 15px; font-weight: 700; margin: 0 0 12px; }
+.sim-d { font-size: 12.5px; font-weight: 400; color: var(--muted); }
 
 /* 검색어 자동완성 (API-04, 11/24) */
 .sugg { position: relative; flex: 1; display: flex; min-width: 0; }
@@ -991,3 +996,32 @@ body { background: var(--bg); font-size: 14.5px; }
 
 /* 12/4 논문 한 줄 요약 앞 표시 — AI가 쓴 글임을 알림 */
 .ai-tag { display: inline-block; margin-right: 6px; padding: 0 5px; border: 1px solid var(--line, #d0d7e2); border-radius: 4px; font-size: 11px; line-height: 17px; color: var(--text-3, #6b7280); vertical-align: 1px; }
+
+/* 번호형 페이지 (12/10) — 검색 결과(데이터셋 · 연구정보) · 상세의 논문 목록, 10건 단위 */
+.pager { display: flex; justify-content: center; align-items: center; gap: 4px; margin: 22px 0 4px; flex-wrap: wrap; }
+.pg-btn { min-width: 34px; height: 34px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; }
+.pg-btn:hover:not(:disabled):not(.on) { background: var(--surface-2, #f3f7fc); border-color: var(--border-strong); }
+.pg-btn.on { background: var(--navy); border-color: var(--navy); color: #fff; font-weight: 700; cursor: default; }
+.pg-btn:disabled { opacity: .35; cursor: default; }
+
+/* 12/16 필터: 질환 옆 KCD 범위 · 데이터 유형과 세부 조건 사이 구분 · 수집 기간 선택 */
+.fopt .fcode { display: inline-block; font-size: 10.5px; line-height: 1; color: #6b7480; background: #eef0f3; border-radius: 4px; padding: 2px 5px; margin-left: 6px; vertical-align: 1px; }
+.ftop { background: #f3f5f8; border-radius: 8px; margin: 10px 10px 4px; }
+.ftop .fgroup { border-bottom: 0; padding: 10px 12px; }
+.fyears select { flex: 1; min-width: 0; height: 30px; }
+
+/* 12/16 필터 한 줄 유지: 여백 · 글자 조금 줄이고, 그래도 넘치면 말줄임(마우스 올리면 전체 이름) */
+.facets .fgroup { padding-left: 14px; padding-right: 12px; }
+.facets .fopt { font-size: 13.5px; gap: 6px; letter-spacing: -0.3px; }
+.facets .fopt .ftx { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.facets .fopt .fcode, .facets .fopt .n { flex: none; letter-spacing: 0; }
+.facets .fyears select { height: 34px; padding: 0 6px; line-height: normal; font-size: 13px; }
+
+/* 12/16 접어 두는 필터 묶음(질병분류) — 머리줄을 누르면 펼침 · 접혀 있어도 고른 값은 보임 */
+.fgroup .fold-h { display: flex; align-items: center; width: 100%; background: none; border: 0; padding: 0; margin: 0 0 8px; cursor: pointer; text-align: left; font: inherit; font-weight: 700; color: inherit; }
+.fgroup.fold .fold-h { margin-bottom: 0; }
+.fgroup.fold:has(.fopt) .fold-h { margin-bottom: 8px; }
+.fgroup .fold-m { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; color: #6b7480; }
+.fgroup .fold-m i { width: 7px; height: 7px; border-right: 1.6px solid #6b7480; border-bottom: 1.6px solid #6b7480; transform: translateY(-2px) rotate(45deg); }
+.fgroup .fold-m i.up { transform: translateY(2px) rotate(-135deg); }
