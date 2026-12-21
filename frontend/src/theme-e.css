@@ -609,3 +609,11 @@ h4.ig-title { background: var(--tint); padding: 8px 12px; border-radius: 8px; ma
 /* 12/21c '논문 n편 전체 보기' — 연구자 알약(흰 바탕 · 테두리)과 다르게: 연한 남색 면 · 테두리 없음 · 모서리 덜 둥글게 */
 .ai-rp-h .ai-rp-all { background: #E9EFF8; border: 0; border-radius: 7px; padding: 0 8px 0 11px; color: var(--accent); }
 .ai-rp-h .ai-rp-all:hover { background: var(--accent); color: #fff; }
+
+/* 12/21 신규 배지 · 연구정보 머리 줄(판정 기준 · 출처별 건수) · AI 관련 연구 영문 제목 */
+.badge.new { background: #FFF1E6; color: #C2410C; border-color: #FBD5B5; font-weight: 700; }
+.rs-head { flex-wrap: wrap; row-gap: 4px; }
+.rs-head .src-n { display: inline-flex; gap: 6px; margin-left: 10px; vertical-align: 1px; }
+.rs-head .src-n i { font-style: normal; font-size: 12px; font-weight: 600; color: var(--text-2); background: var(--surface-2); border-radius: 6px; padding: 1px 8px; }
+.rs-head .rs-def { flex-basis: 100%; font-size: 13px; color: var(--muted); }
+.ai-rp .rt2 { margin-top: 1px; font-size: 12.5px; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }

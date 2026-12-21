@@ -21,6 +21,7 @@ from backend.services import metadata as M
 from backend.services import search as SR
 from backend.services import papers as P
 from backend.services import related as RL
+from backend.core import config
 from backend.core.db import read_db, write_conn
 from backend.api.detail_extra import _event, _split
 
@@ -60,17 +61,26 @@ def _summary(desc, limit=120):
     return t
 
 
+def _badges(r):
+    """신규: 1차 오픈일 이후 포털에 새로 등록되고 30일 이내 (처음 적재분 제외) — 공식 API-01 badges 와 같은 규칙 (12/21)"""
+    t = r.get("issued_at")
+    if not t or t.date().isoformat() < config.OPEN_DATE:
+        return []
+    return ["신규"] if (time.time() - t.timestamp()) <= 30 * 86400 else []
+
+
 def _card(r):
     return {
         "dataset_id": r["dataset_id"], "offering_id": r["offering_id"], "offering_code": r["offering_cd"],
         "title": r["title"], "organization": r["org_name"], "catalog": r.get("catalog_title"), "channel": r["channel"],
+        "channel_name": r.get("channel_nm"),   # 12/21 신청 창구 이름 (코드표 APPLY_CHANNEL, 의정원 C-03) — 화면 변환표 대신
         "provider_type": r["provider_type"], "category": r["category"], "categories": r.get("categories") or [],   # 12/18 다중값
         "description": r["description"], "summary": _summary(r["description"]), "keywords": _kw(r["keywords"]), "themes": r["themes"] or [],
         "period": {"start_year": r["temporal_start"], "end_year": r["temporal_end"], "text": r["period_txt"]},
         "updated": r.get("updated_norm"), "persons": r["persons"], "records": r["records"],
         "apply_type": r["access_type"], "table_count": r["table_cnt"], "paper_count": r["paper_cnt"] or 0,
         "paper_reviewed_count": r.get("paper_reviewed_cnt") or 0, "view_count": r["view_cnt"] or 0, "same_data_count": r["same_data_cnt"],
-        "score": r.get("score"), "matched_fields": r.get("matched"),
+        "score": r.get("score"), "matched_fields": r.get("matched"), "badges": _badges(r),
     }
 
 
@@ -260,6 +270,8 @@ def detail(dataset_id: int, offering_id: int | None = None, version_id: int | No
     base_url = (conn.execute("SELECT hmpg_url_addr homepage_url FROM hdp.mtdt_ctlg WHERE ctlg_sn=%s", (v.get("catalog_id"),)).fetchone() or {}).get("homepage_url")
     related = RL.related(conn, v["offering_id"]) if v.get("offering_id") else []     # 메타데이터가 비슷한 데이터 (12/3, 예전: 같은 기관)
     groups = _full_meta(conn, d, v, stat, base_url)
+    # 12/21: 의정원 목록(제공테이블 시트 = '목록')만. K-CURE 참고 파일에서 잘못 들어온 간암 항목정의서(22개 · 항목 546개)는 화면에 내보내지 않음 (공식 API-02 와 같게)
+    v["tables"] = [t for t in v.get("tables") or [] if t.get("detail_level_cd") != "항목정의서"]
     return {
         **(_card(card) if card else {"dataset_id": dataset_id, "offering_id": v.get("offering_id"), "title": v["title"]}),
         "kind": v["dataset_kind"],
@@ -427,6 +439,7 @@ def ai_facts(conn, dataset_id, offering_id=None):
         return ""
     o = v.get("offering") or {}
     groups = _full_meta(conn, d, v, {"view_cnt": 0, "apply_cnt": 0}, None)
+    v["tables"] = [t for t in v.get("tables") or [] if t.get("detail_level_cd") != "항목정의서"]   # 12/21: 위와 같은 기준
     parts = []
     for g in _info(groups, {"apply_channel": o.get("apply_channel_nm"), "apply_guide": o.get("apply_txt")}):
         for i in g["items"]:

@@ -123,7 +123,7 @@ def _prepare(conn, q, hist=()):
             linked.append({**p, "dataset_title": d["title"]})
         # 12/18: 데이터셋마다 논문 최대 3건 · 전체 수 (화면: 데이터셋 설명 아래)
         # 12/21: 논문마다 저자(앞 2명 · 첫 저자 소속) · 출처 · AI 한 줄 요약도
-        d["papers"] = [{**{k: p.get(k) for k in ("pmid", "title", "journal", "pub_year", "source", "ai_summary", "author_cnt")},
+        d["papers"] = [{**{k: p.get(k) for k in ("pmid", "title", "title_en", "journal", "pub_year", "source", "ai_summary", "author_cnt")},
                         "authors": (p.get("authors") or [])[:2]} for p in rows]
         d["paper_total"] = P.dataset_paper_counts(conn, d["dataset_id"])["total"] if rows else 0
         # 12/21: 주요 연구자 — 이 데이터셋 관련 논문 전체에서 논문이 많은 저자 최대 3명 (2편 이상만, AI 아님 · DB 집계)

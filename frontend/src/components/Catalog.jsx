@@ -19,7 +19,7 @@ export const fromV1 = (x) => ({
   updated_norm: x.updated, access_type: x.apply_type,
 });
 
-/** 제공 창구 코드 → 화면 이름 */
+/** 제공 창구 코드 → 화면 이름 — 12/21부터 1차 화면은 API channel_name(코드표 APPLY_CHANNEL)을 씀. 이 표는 1차 밖 화면(포털 소개 · 데이터 맵)에만 남음 */
 export const CHANNEL_KO = { 의데중: "의료데이터 중심병원", 보빅: "보건의료 빅데이터 플랫폼", 공공직접: "공공기관 직접 제공", "K-CURE": "K-CURE", Agent: "협력 병원(CDM)" };
 /** 키워드 칩 (12/1): 누르면 그 키워드로 데이터셋 검색(API-01 q). 카드 · 상세 공용 — 카드 클릭(상세 이동)과 겹치지 않게 전파 막음 */
 export function KwChip({ k }) {
@@ -61,6 +61,7 @@ export function DatasetCard({ d }) {
         <div className="top">
           {d.provider_type && <Badge>{d.provider_type}</Badge>}   {/* 12/18 제공 유형(단독 · 결합 · 공통) */}
           {(d.categories?.length ? d.categories : [d.category]).map((c) => <Badge key={c} tone={`cat-${c}`}>{c}</Badge>)}
+          {(d.badges || []).map((b) => <Badge key={b} tone="new">{b}</Badge>)}   {/* 12/21 신규 배지 (API-01 badges) */}
         </div>
         <div className="ttl">{d.title}</div>
         <div className="sub"><Icon n="hub" />{d.org_name || "-"} · 수집 기간 {period(d.temporal_start, d.temporal_end)}{d.persons ? ` · 대상자 ${fmtN(d.persons)}명` : ""}</div>
@@ -72,10 +73,9 @@ export function DatasetCard({ d }) {
         <div className="meta2">
           <span>조회 <b>{fmtN(d.view_cnt || 0)}</b></span>
           {/* 업데이트 날짜는 카드에서 뺌 (12/1: 원천 값에 갱신일 · 수집 종료일 · 작성 기준일이 섞여 있어 오해 소지, 상세에만 참고로 둠) */}
-          <span className="ch">신청 창구 <b>{CHANNEL_KO[d.channel] || d.channel || d.catalog_title}</b></span>
+          {d.channel_name && <span className="ch">신청 창구 <b>{d.channel_name}</b></span>}
         </div>
         <div className="dc-side" onClick={(e) => e.stopPropagation()}>
-          <span className="acc">{d.access_type === "포털신청" ? "포털 신청" : "기관에서 신청"}</span>
           {on("apply") ? <Btn size="sm" icon={inCart ? "check" : "cart"} onClick={() => toggle({ dataset_id: d.dataset_id, title: d.title, org_nm: d.org_name })}>{inCart ? "담음" : "담기"}</Btn>
             : <Btn size="sm" icon="cart" className="soon" disabled title={SOON}>담기</Btn>}
         </div>

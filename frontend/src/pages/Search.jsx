@@ -132,7 +132,6 @@ function DatasetResults({ q, query }) {
           {group("health_theme", "보건 주제")}
           {group("topic", "질병분류(KCD)", undefined, "topic", true)}   {/* 12/16: 이름 '질환' → '질병분류(KCD)', 기본은 접힘 · 데이터 범주 필터는 뺌(상세 화면 · HealthDCAT-KR 항목에는 그대로) */}
           {group("org", "데이터 제공 기관", undefined, "organization", true)}   {/* 12/18: 데이터 유형 · 보건 주제만 펼침, 나머지는 접힘 */}
-          {group("apply_type", "신청 방식", (v) => ACCESS_KO[v] || v, "apply_type", true)}
           <div className="fgroup fold"><button type="button" className="ft fold-h" aria-expanded={!!(fopen.year || f.yf || f.yt)} onClick={() => setFopen((o) => ({ ...o, year: !o.year }))}>
               수집 기간<span className="fold-m">{fopen.year || f.yf || f.yt ? "접기" : "연도 선택"}<i className={fopen.year || f.yf || f.yt ? "up" : ""} /></span></button>
             {(fopen.year || f.yf || f.yt) && <div className="fyears">   {/* 12/16: 직접 입력 → 연도 선택 */}
@@ -246,8 +245,10 @@ function ResearchResults({ q }) {
   useEffect(() => { setR(null); api(`/api/v2/papers?linked=1&q=${encodeURIComponent(q)}&limit=10&offset=${(page - 1) * 10}`).then(setR); }, [q, page]);
   return (
     <>
-      <div className="res-head"><h2>{q ? <><em>"{q}"</em> 연구정보</> : "최근 논문"}</h2>
-        <span className="cnt">논문 <b>{r ? r.total.toLocaleString() : "…"}</b>편{r && r.total_kci > 0 && <span className="muted"> (PubMed {r.total_pubmed.toLocaleString()} · KCI {r.total_kci.toLocaleString()})</span>}<span className="muted"> · 이 포털 데이터로 연구했다고 판정된 논문</span></span>
+      {/* 12/21: '최근 논문' → 데이터 활용 논문(판정 기준을 이용자가 알게) · 출처별 건수 */}
+      <div className="res-head rs-head"><h2>{q ? <><em>"{q}"</em> 데이터 활용 논문</> : "데이터 활용 논문"}</h2>
+        <span className="cnt">총 <b>{r ? r.total.toLocaleString() : "…"}</b>편{r && r.total > 0 && <span className="src-n"><i>PubMed {r.total_pubmed.toLocaleString()}</i><i>KCI {r.total_kci.toLocaleString()}</i></span>}</span>
+        <div className="rs-def">이 포털에 등록된 데이터셋을 실제 연구에 활용한 것으로 판정된 논문입니다{q ? "" : " · 최신순"}</div>
         {r?.query_used && r.query_used !== q && <span className="mode">영문 검색어 {engTerms(r.query_used)}</span>}</div>
       <div className="dlayout">
         <div className="card">
@@ -430,6 +431,7 @@ function AiTurn({ t }) {
                         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5" /></svg></button></div>
                     <ul>{d.papers.map((p) => <li key={p.pmid}>
                       <a className="rt" onClick={() => openPaper(p.pmid)}>{p.title}</a>
+                      {p.title_en && p.title_en !== p.title && <div className="rt2">{p.title_en}</div>}   {/* 12/21 영문 제목 */}
                       {p.ai_summary && <div className="rs"><span className="ai-tag">AI 요약</span>{p.ai_summary}</div>}
                       <div className="rm"><AuthorLine p={p} onAuthor={setWho} />{(p.authors || []).length > 0 && <i>·</i>}{[p.journal, p.pub_year].filter(Boolean).join(" · ")}
                         <span className="src">{isKci(p) ? "KCI" : "PubMed"}</span></div></li>)}</ul>

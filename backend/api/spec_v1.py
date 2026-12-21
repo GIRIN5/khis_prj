@@ -129,7 +129,7 @@ def _item(r):
         "badges": _new_badge(r), "period": p if any(p.values()) else None, "updatedAt": r.get("updated_norm"),
         "keywords": WEB._kw(r["keywords"]), "summary": WEB._summary(r["description"]),
         "persons": int(r["persons"]) if r.get("persons") else None,     # 대상자 수 — 없으면 null, 화면은 '· 대상자 n명'을 숨김 (12/9)
-        "applyChannel": r.get("catalog_title") or r.get("channel"),
+        "applyChannel": r.get("channel_nm"),   # 12/21 신청 창구 = 코드표 APPLY_CHANNEL (의정원 C-03) — 공식 API 와 같게
         "viewCount": r["view_cnt"] or 0,     # 논문 수(paperCount)는 카드에서 빼면서 응답에서도 뺌 (12/9)
         "score": int(round(r.get("score") or 0)), "matchedFields": r.get("matched") or [],
     }

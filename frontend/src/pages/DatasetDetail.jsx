@@ -5,7 +5,7 @@ import { go } from "../router";
 import { useCart } from "../store";
 import { Badge, Btn, Empty, Icon, Overlay, Pager, Spinner } from "../components/ui";
 import { on, SOON } from "../features";
-import { CHANNEL_KO, fmtN, KwChip, PaperCard, ResearcherDrawer } from "../components/Catalog";
+import { fmtN, KwChip, PaperCard, ResearcherDrawer } from "../components/Catalog";
 
 
 export default function DatasetDetail({ route }) {
@@ -41,8 +41,9 @@ export default function DatasetDetail({ route }) {
   const nElem = tables.reduce((a, t) => a + t.elements.length, 0);
   const yr = d.period?.start_year ? `${d.period.start_year} ~ ${d.period.end_year || ""}` : d.period?.text || "-";
   // 신청 버튼 이름: 창구 이름이 짧으면 그대로, 안내 문장처럼 길면 창구·기관 이름으로 (긴 문장은 상세 표 '신청 창구'에 있음) 11/26
-  const chName = d.channel && d.channel !== "공공직접" ? CHANNEL_KO[d.channel] || d.channel : d.organization;
-  const applyName = ac.apply_channel && ac.apply_channel.length <= 16 ? ac.apply_channel : chName;
+  // 12/21: 신청 창구 이름은 API channel_name(코드표, 의정원 C-03). '제공기관 직접'이면 버튼에는 기관 이름 (aply_cnter_nm 은 문장이 섞여 쓰지 않음)
+  const chName = d.channel_name && d.channel !== "공공직접" ? d.channel_name : d.organization;
+  const applyName = chName;
   const apply = () => {
     api(`/api/v2/datasets/${id}/apply-click${d.offering_id ? `?offering_id=${d.offering_id}` : ""}`, { method: "POST", quiet: true }).catch(() => {});
     if (portal) { if (!inCart) toggle({ dataset_id: id, title, org_nm: d.organization }); go("/apply"); }
@@ -61,7 +62,7 @@ export default function DatasetDetail({ route }) {
         <div className="row">
           {d.provider_type && <Badge>{d.provider_type}</Badge>}
           {(d.categories?.length ? d.categories : [d.category]).map((c) => <Badge key={c} tone={`cat-${c}`}>{c}</Badge>)}   {/* 12/18 다중값 */}
-          {d.channel && <Badge tone="info"><Icon n="link" style={{ width: 12, height: 12 }} />{CHANNEL_KO[d.channel] || d.channel}</Badge>}
+          {d.channel_name && <Badge tone="info"><Icon n="link" style={{ width: 12, height: 12 }} />{d.channel_name}</Badge>}
         </div>
         <h1>{title}</h1>
         <div className="org"><Icon n="hub" />{d.organization}</div>
@@ -108,7 +109,7 @@ export default function DatasetDetail({ route }) {
 
           <div className="sticky-side">
             <div className="side-card apply-card">
-              <div className="ac-t">{portal ? "포털에서 신청" : `${CHANNEL_KO[d.channel] || "제공기관"}에서 신청`}</div>
+              <div className="ac-t">{portal ? "포털에서 신청" : `${d.channel !== "공공직접" && d.channel_name ? d.channel_name : "제공기관"}에서 신청`}</div>
               <Btn kind="primary" icon={portal ? "doc" : "ext"} className={`w100 ${applyOff || (!portal && !ac.url) ? "soon" : ""}`}
                 disabled={applyOff || (!portal && !ac.url)} title={applyOff ? SOON : !portal && !ac.url ? "신청 주소 확인 중" : undefined} onClick={apply}>{portal ? "이 데이터로 활용 신청" : `${applyName}에서 신청하기`}</Btn>
               {on("apply") && <Btn icon={inCart ? "check" : "cart"} className="w100" onClick={() => toggle({ dataset_id: id, title, org_nm: d.organization })}>{inCart ? "담음 · 연구계획서 근거" : "담기 (연구계획서 근거로)"}</Btn>}
@@ -119,11 +120,7 @@ export default function DatasetDetail({ route }) {
                 {ac.apply_guide && <><dt>이용 절차</dt><dd style={{ whiteSpace: "pre-line" }}>{ac.apply_guide}</dd></>}   {/* 12/15: 고정 문구 대신 데이터셋별 신청 절차 (정의서 D-01-18) */}
               </dl>
             </div>
-            {(d.structure.parent || d.structure.children.length > 0) && <div className="side-card"><h4>자료 묶음</h4>
-              {d.structure.parent && <div className="small">이 데이터가 속한 자료: <a onClick={() => go(`/dataset/${d.structure.parent.dataset_id}`)}>{d.structure.parent.title}</a></div>}
-              {d.structure.children.length > 0 && <div style={{ fontSize: 13 }}><div className="muted small">이 자료에 포함된 데이터 {d.structure.children.length}개</div>
-                <div className="kids">{d.structure.children.map((c) => <a key={c.dataset_id} onClick={() => go(`/dataset/${c.dataset_id}`)}>{(c.title || "").match(/\((\d{4})\)$/)?.[1] || c.title}</a>)}</div></div>}
-            </div>}
+            {/* 12/21 '자료 묶음'(상위 · 하위 데이터셋) 카드 숨김 — 요구 · 정의서 근거 없음 (DB 값은 그대로) */}
           </div>
         </div>
       </div>

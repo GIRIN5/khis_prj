@@ -99,6 +99,7 @@ CARD_SQL = """
          (s.clct_bgng_yr)::int temporal_start, (s.clct_end_yr)::int temporal_end, s.clct_prd_cn period_txt, s.trpr_cnt persons, s.nocs records,
          s.tpc_list themes, s.hlth_ctgry_list health_categories, s.hlth_tpc_list health_themes,   -- 12/15 V0021: 질환 · 데이터 범주 · 보건 주제
          s.cnter_cd channel, s.pvsn_type_cd provider_type, s.dpcn_pvsn_cnt same_data_cnt, s.ptn_cnt_cn patient_txt,
+         (SELECT cc.cd_nm FROM hdp.com_cd cc JOIN hdp.com_cd_group cg USING (cd_group_sn) WHERE cg.cd_group_cd = 'APPLY_CHANNEL' AND cc.cd = s.cnter_cd) channel_nm,   -- 12/21 V0025 신청 창구 이름 (의정원 C-03)
          v.ver_seq version_seq, v.datst_ver_sn dataset_version_id, v.aplcn_bgng_dt valid_from, coalesce(v.mdfcn_dt, v.reg_dt) updated_at,
          s.inq_cnt view_cnt, s.aply_cnt apply_cnt, coalesce(s.tbl_cnt, (SELECT count(*) FROM hdp.mtdt_datst_tbl t WHERE t.datst_ver_sn=v.datst_ver_sn)) table_cnt,
          s.thss_cnt paper_cnt, c.ttl catalog_title, s.updt_tmng_nm updated_norm, s.updt_orgtxt_cn updated_raw, d.reg_dt issued_at,
