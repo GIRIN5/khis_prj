@@ -301,6 +301,9 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 17
 
 /* 대화형 AI 답변 — 요약 · 데이터셋별 블록 (11/30, 가시성) */
 .ai-sum { background: #E8F1FD; border: 0; border-radius: 10px; padding: 13px 18px; font-weight: 600; line-height: 1.7; color: #14365F; }   /* AI 직접 답: 옅은 파랑 면 (12/9, 왼쪽 줄 없앰) */
+.ai-sum .ai-pts { list-style: none; margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid #D3E2F6; font-weight: 400; font-size: 14px; line-height: 1.7; color: #22416A; }   /* 12/18 요약 아래 소제목 줄 */
+.ai-sum .ai-pts li { display: flex; gap: 10px; margin: 4px 0; }
+.ai-sum .ai-pts b { flex: 0 0 auto; min-width: 72px; font-weight: 700; color: #14365F; }
 .ai-item { padding: 14px 4px 12px; border-bottom: 1px solid #E1E6EE; }
 .ai-item:last-of-type { border-bottom: 0; }
 .ai-item .t { display: flex; gap: 8px; align-items: center; font-size: 16px; font-weight: 800; color: var(--ink); }
@@ -497,3 +500,112 @@ h4.ig-title { background: var(--tint); padding: 8px 12px; border-radius: 8px; ma
 .pcard2 .pfoot .pm { margin-top: 0; }
 .pcard2 .ps { margin-bottom: 0; }
 .pcard2 .pfoot .pd { margin-top: 2px; }
+
+/* 12/18 대화형 AI — 데이터셋마다 관련 연구 최대 3건 */
+.ai-item .ai-ds-papers { margin-top: 6px; padding: 6px 10px; background: #F7F9FC; border-radius: 6px; }
+.ai-item .ai-ds-papers .ph { font-size: 12px; font-weight: 600; color: #4B5563; margin-bottom: 2px; }
+.ai-item .ai-ds-papers ul { margin: 0; padding-left: 16px; }
+.ai-item .ai-ds-papers li { font-size: 13px; line-height: 1.5; }
+.ai-item .ai-ds-papers li a { cursor: pointer; }
+
+/* 12/21 적용 필터 칩 — 하나씩 해제 · 전체 초기화 */
+.fchips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -6px 0 20px; padding: 10px 14px; background: #F6F8FB; border: 1px solid #E4E9F1; border-radius: 12px; }
+.fchips .lb { font-size: 12.5px; font-weight: 700; color: #5B6472; margin-right: 4px; letter-spacing: -0.01em; }
+.fchip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 5px 0 12px; border-radius: 100px; background: #fff; border: 1px solid #CBDAF2;
+  font-size: 13px; color: #1E3A8A; box-shadow: 0 1px 2px rgba(16, 24, 40, .05); animation: chipIn .22s cubic-bezier(.2, .7, .2, 1) both; transition: border-color .15s, box-shadow .15s; }
+.fchip:hover { border-color: #9DB8E6; box-shadow: 0 2px 6px rgba(30, 58, 138, .10); }
+.fchip em { font-style: normal; font-weight: 500; color: #64748B; }
+.fchip em::after { content: ""; display: inline-block; width: 1px; height: 11px; margin: 0 0 -1px 7px; background: #D5DEEC; }
+.fchip b { font-weight: 700; }
+.fchip button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: #EEF3FB; color: #475569; cursor: pointer; transition: background .15s, color .15s; }
+.fchip button svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.fchip button:hover, .fchip button:focus-visible { background: #1E3A8A; color: #fff; outline: none; }
+.fchip-reset { display: inline-flex; align-items: center; gap: 5px; margin-left: 4px; padding: 4px 6px; border: 0; background: none; color: #C2410C; font-size: 12.5px; font-weight: 700; cursor: pointer; border-radius: 6px; }
+.fchip-reset svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.fchip-reset:hover { background: #FFF1E8; }
+@keyframes chipIn { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: none; } }
+
+/* 12/21 대화형 AI — '무 → 팍' 대신: 고르는 중 뼈대 → 카드 차례로 떠오름 → 설명 · 논문 서서히 */
+@keyframes aiIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes aiFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes skShine { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+.ai-in { animation: aiIn .48s cubic-bezier(.2, .7, .2, 1) both; }
+.ai-fade { animation: aiFade .6s ease both; }
+.ai-stage { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+.ai-wait .ai-skel { padding: 14px 4px 12px; border-bottom: 1px solid #E8ECF2; animation: aiFade .5s ease both; }
+.ai-wait .ai-skel:last-child { border-bottom: 0; }
+.sk { display: block; height: 11px; margin: 8px 0; border-radius: 6px; background: linear-gradient(90deg, #E6EBF2 30%, #F4F6FA 50%, #E6EBF2 70%); background-size: 300% 100%; animation: skShine 1.4s ease-in-out infinite; }
+.ai-sum-skel .sk { background: linear-gradient(90deg, #D6E4F7 30%, #EDF3FC 50%, #D6E4F7 70%); background-size: 300% 100%; }
+.ai-sum-skel .ai-stage { color: #36557F; margin-bottom: 4px; font-weight: 500; }
+.sk.w25 { width: 25%; } .sk.w40 { width: 40%; height: 14px; } .sk.w50 { width: 50%; } .sk.w70 { width: 70%; } .sk.w90 { width: 90%; }
+@media (prefers-reduced-motion: reduce) { .ai-in, .ai-fade, .fchip, .ai-wait .ai-skel { animation: none; } .sk { animation: none; } }
+
+/* 12/21 필터를 바꿀 때 — 이전 결과를 남긴 채 흐리게 + 위쪽 얇은 진행 줄. 0.12초 안에 오면 아무 변화 없이 바로 교체 */
+.res-main { position: relative; min-width: 0; }
+.res-main > .res-bar { position: absolute; left: 0; right: 0; top: -10px; height: 2px; overflow: hidden; border-radius: 2px;
+  opacity: 0; transition: opacity .15s; pointer-events: none; }
+.res-main.busy > .res-bar { opacity: 1; transition-delay: .12s; }
+.res-main > .res-bar::before { content: ""; position: absolute; top: 0; bottom: 0; width: 35%; left: -35%;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: resBar 1s ease-in-out infinite; }
+@keyframes resBar { to { left: 100%; } }
+.res-main > :not(.res-bar) { transition: opacity .2s ease; }
+.res-main.busy > :not(.res-bar) { opacity: .5; transition-delay: .12s; }
+@media (prefers-reduced-motion: reduce) { .res-main > .res-bar::before { animation: none; left: 0; width: 100%; } }
+
+/* 12/21 출처 배지(PubMed · KCI)는 학술지 · 연도 오른쪽 */
+.pcard2 .pm .src { display: inline-block; margin-left: 8px; font-size: 11px; font-weight: 700; color: var(--primary); background: var(--surface-2);
+  border-radius: 5px; padding: 0 6px; line-height: 17px; vertical-align: 1px; white-space: nowrap; }
+
+/* 12/21 대화형 AI — 데이터셋별 관련 연구 (저자 · AI 요약 · 출처) + 주요 연구자 */
+.ai-item .ai-rp { margin-top: 10px; background: #F7F9FC; border: 1px solid #E6ECF5; border-radius: 10px; padding: 10px 14px 4px; }
+.ai-rp-h { display: flex; align-items: baseline; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: #4B5563; padding-bottom: 6px; }
+.ai-rp-h b { color: var(--ink); font-weight: 700; }
+.ai-rp-h a { font-size: 12.5px; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: none; }
+.ai-rp-h a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ai-rp ul { list-style: none; margin: 0; padding: 0; }
+.ai-rp li { padding: 9px 0; border-top: 1px solid #E6ECF5; }
+.ai-rp .rt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: 13.5px; font-weight: 600; line-height: 1.45; color: var(--ink); cursor: pointer; text-decoration: none; }
+.ai-rp .rt:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.ai-rp .rs { margin-top: 4px; font-size: 13px; line-height: 1.55; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ai-rp .rm { margin-top: 4px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+.ai-rp .rm .au { color: var(--text-2); }
+.ai-rp .rm .au .aff { color: var(--muted); }
+.ai-rp .rm i { font-style: normal; }
+.ai-rp .rm .src { margin-left: 2px; font-size: 10.5px; font-weight: 700; color: var(--primary); background: #fff; border: 1px solid #E1E8F3;
+  border-radius: 5px; padding: 0 5px; line-height: 16px; }
+.ai-rp-who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 9px 0 8px; border-top: 1px dashed #D9E1EC; }
+.ai-rp-who .lb { font-size: 12px; font-weight: 700; color: #4B5563; margin-right: 2px; }
+.ai-rp-who .who { display: inline-flex; align-items: center; gap: 5px; background: #fff; border: 1px solid #DCE4F0; border-radius: 999px;
+  padding: 2px 10px; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.ai-rp-who .who em { font-style: normal; font-weight: 500; font-size: 11.5px; color: var(--muted); }
+.ai-rp-who .basis { margin-left: auto; font-size: 11.5px; color: var(--muted); }
+
+/* 12/21b 관련 연구 머리 줄: 주요 연구자(누르면 연구자 팝업) · 관련 연구 n편(누르면 데이터셋 기준 논문 팝업) 한 줄 */
+.ai-item .ai-rp { padding-top: 8px; }
+.ai-rp-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 0 8px; }
+.ai-rp-h .who-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.ai-rp-h .lb { font-size: 12px; font-weight: 700; color: #4B5563; margin-right: 2px; cursor: help; line-height: 24px; }
+.ai-rp-h .who { display: inline-flex; align-items: center; gap: 5px; background: #fff; border: 1px solid #DCE4F0; border-radius: 999px;
+  padding: 2px 10px; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--ink); cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
+.ai-rp-h .who em { font-style: normal; font-weight: 500; font-size: 11.5px; color: var(--muted); }
+.ai-rp-h .who:hover { border-color: var(--accent); color: var(--accent); background: #F4F7FC; }
+.ai-rp-h .ai-rp-all { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; background: #fff; border: 1px solid #C9D6EA; border-radius: 999px;
+  padding: 3px 8px 3px 12px; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--accent); cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s; }
+.ai-rp-h .ai-rp-all b { font-weight: 800; }
+.ai-rp-h .ai-rp-all svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ai-rp-h .ai-rp-all:hover { background: #EEF3FB; border-color: var(--accent); }
+.ai-rp-h .who:focus-visible, .ai-rp-h .ai-rp-all:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ai-rp .rm .au-link { color: var(--text-2); cursor: pointer; border-bottom: 1px dotted currentColor; }
+.ai-rp .rm .au-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
+/* 데이터셋 기준 관련 연구 팝업 */
+.ds-pop .ds-pop-k { font-size: 12px; font-weight: 700; color: var(--accent); margin-bottom: 4px; }
+.ds-pop .ds-pop-f { margin-top: 14px; text-align: right; font-size: 13px; }
+.ds-pop .ds-pop-f a { color: var(--accent); cursor: pointer; font-weight: 600; }
+/* 12/21b 같은 높이로 줄 맞춤 */
+.ai-rp-h .who, .ai-rp-h .ai-rp-all { margin: 0; height: 26px; line-height: 1; padding-top: 0; padding-bottom: 0; box-sizing: border-box; vertical-align: middle; }
+.ai-rp-h .lb { line-height: 26px; }
+
+/* 12/21c '논문 n편 전체 보기' — 연구자 알약(흰 바탕 · 테두리)과 다르게: 연한 남색 면 · 테두리 없음 · 모서리 덜 둥글게 */
+.ai-rp-h .ai-rp-all { background: #E9EFF8; border: 0; border-radius: 7px; padding: 0 8px 0 11px; color: var(--accent); }
+.ai-rp-h .ai-rp-all:hover { background: var(--accent); color: #fff; }

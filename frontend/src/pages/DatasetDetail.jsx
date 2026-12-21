@@ -136,7 +136,7 @@ export default function DatasetDetail({ route }) {
 /** 데이터셋 상세 정보 — 이용자에게 도움이 되는 항목만, 값 있는 것만 (11/30). HealthDCAT-KR 전체 55개·표준 코드는 관리자 화면에서 */
 const isUrl = (x) => /^https?:\/\/\S+$/.test(x);
 // 분류 제목 아이콘 (12/1) — 이용자용 묶음 · 표준 클래스 공통
-const GROUP_ICON = { "대상과 규모": "users", "데이터 구성": "table", "이용 조건과 신청": "shield", "API 제공": "server", "관리와 문의": "chat",
+const GROUP_ICON = { "대상과 규모": "users", "데이터 구성": "table", "이용 조건과 신청": "shield", "주제와 코드": "tag", "이용 조건": "shield", "API 제공": "server", "관리와 문의": "chat",
   "데이터셋": "db", "배포": "download", "데이터서비스": "server", "카탈로그 레코드": "doc", "데이터상품": "tag", "데이터상품(ndi)": "tag", "카탈로그": "book" };
 
 function InfoGroups({ d }) {
@@ -165,7 +165,8 @@ function InfoGroups({ d }) {
       <h4 className="ig-title"><Icon n={GROUP_ICON[g.group] || "list"} />{g.group}</h4>
       {g.items.length > 0 && <table className="info-tbl"><tbody>{g.items.map((i) => (
         <tr key={i.label}><th>{i.label}</th>
-          <td>{i.values.map((v, k) => <div key={k} className="v" style={{ whiteSpace: "pre-wrap" }}>{isUrl(v) ? <a href={v} target="_blank" rel="noreferrer">{v}</a> : /^\d{4,}$/.test(v) ? Number(v).toLocaleString() : v}</div>)}</td></tr>))}
+          <td>{i.values.map((v, k) => <div key={k} className="v" style={{ whiteSpace: "pre-wrap" }}>{i.url && k === 0 ? <a href={i.url} target="_blank" rel="noreferrer">{v} ↗</a>   /* 12/18 카탈로그 + 홈페이지 */
+            : isUrl(v) ? <a href={v} target="_blank" rel="noreferrer">{v}</a> : /^\d{4,}$/.test(v) ? Number(v).toLocaleString() : v}</div>)}</td></tr>))}
       </tbody></table>}
     </div>))}
     </>}

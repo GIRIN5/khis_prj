@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { go } from "../router";
 import { useCart } from "../store";
-import { Badge, Btn, Empty, Icon, Overlay } from "./ui";
+import { Badge, Btn, Empty, Icon, Overlay, Pager } from "./ui";
 import { on, SOON } from "../features";
 
 export const fmtN = (v) => (v === null || v === undefined || v === "" ? "-" : Number(v).toLocaleString());
@@ -116,12 +116,38 @@ export function ResearcherDrawer({ id, onClose }) {
             <div className="muted">{(r.orgs || []).slice(0, 3).join(" · ") || "소속 정보 없음"}</div>
             <div className="rs-stat"><b>{r.linked_cnt}</b>편 · 이 포털 데이터로 연구했다고 판정된 논문</div>
             {r.datasets.length > 0 && <><h4>연구에 쓴 데이터</h4><div className="rs-ds">{r.datasets.map((d) => (
-              <a key={d.dataset_id} onClick={() => { onClose(); go(`/dataset/${d.dataset_id}`); }}>{d.title} <span>{d.n}편</span></a>))}</div></>}
+              <a key={d.dataset_id} onClick={() => { onClose(); go(`/dataset/${d.dataset_id}`); }}>{d.title}</a>))}{/* 12/21 편수 뺌 — 논문 하나가 여러 데이터를 써서 합이 총 편수와 안 맞음. 많이 쓴 순서는 그대로 */}</div></>}
             <h4>논문 {r.linked_cnt > r.papers.length ? `(최근 ${r.papers.length}편)` : `${r.papers.length}편`}</h4>
             <div className="plist2">{r.papers.map((p) => <PaperCard key={`${p.source}-${p.pmid}`} p={p} onAuthor={(x) => x !== cur && setCur(x)} />)}</div>
             <div className="muted small mt">논문에 적힌 이름 · 소속 · ORCID로 묶은 결과라 동명이인이 섞이거나 한 사람이 나뉠 수 있습니다.</div>
           </>
         )}
+      </div>
+    </Overlay>
+  );
+}
+
+/** 데이터셋 관련 연구 팝업 (12/21 대화형 AI '관련 연구 n편'): 이 데이터로 연구했다고 판정된 논문 전체 — 10편씩, 주요 연구자 · 저자를 누르면 연구자 팝업 */
+export function DatasetPapersPop({ d, onClose, onWho }) {
+  const [page, setPage] = useState(1);
+  const [r, setR] = useState(null);
+  useEffect(() => { setR(null); api(`/api/v2/datasets/${d.dataset_id}/papers?offset=${(page - 1) * 10}&limit=10`).then(setR).catch(() => setR({ error: true })); }, [d.dataset_id, page]);
+  const total = r?.counts?.total ?? d.paper_total ?? 0;
+  return (
+    <Overlay onClose={onClose} center>
+      <div className="rs-pop ds-pop">
+        <button className="x-btn" onClick={onClose}>✕</button>
+        <div className="ds-pop-k">관련 연구</div>
+        <div className="rs-name">{d.title}</div>
+        {d.org_name && <div className="muted">{d.org_name}</div>}
+        <div className="rs-stat"><b>{Number(total).toLocaleString()}</b>편 · 이 데이터로 연구했다고 판정된 논문</div>
+        {d.researchers?.length > 0 && <><h4>주요 연구자</h4><div className="rs-ds">{d.researchers.map((x) => (
+          <a key={x.researcher_id} title={x.org || ""} onClick={() => onWho(x.researcher_id)}>{x.name} <span>{x.n}편</span></a>))}</div></>}
+        <h4>논문</h4>
+        {!r ? <Empty>불러오는 중…</Empty> : r.error ? <Empty>논문을 불러오지 못했습니다</Empty> : (
+          <div className="plist2">{r.items.map((p) => <PaperCard key={`${p.source}-${p.pmid}`} p={p} self={d.dataset_id} onAuthor={onWho} />)}</div>)}
+        <Pager page={page} total={total} size={10} onGo={(n) => { setPage(n); document.querySelector(".ds-pop")?.scrollTo({ top: 0, behavior: "smooth" }); }} />
+        <div className="ds-pop-f"><a onClick={() => { onClose(); go(`/dataset/${d.dataset_id}`); }}>데이터셋 상세 보기 →</a></div>
       </div>
     </Overlay>
   );
@@ -186,11 +212,12 @@ export function PaperCard({ p, onAuthor, right, self }) {
   const label = self != null ? "함께 쓴 데이터" : "사용 데이터";
   return (
     <div className="pcard pcard2">
-      <div className="pt"><a href={paperUrl(p)} target="_blank" rel="noreferrer">{p.title}</a><span className="src">{isKci(p) ? "KCI" : "PubMed"}</span></div>
+      <div className="pt"><a href={paperUrl(p)} target="_blank" rel="noreferrer">{p.title}</a></div>
       {p.title_en && p.title_en !== p.title && <div className="pt2">{p.title_en}</div>}
       {p.ai_summary && <div className="ps"><span className="ai-tag">AI 요약</span>{p.ai_summary}</div>}
       <div className="pfoot">{/* 저자 · 학술지 · 사용 데이터는 가는 선 아래로 (12/9) */}
-      <div className="pm"><AuthorLine p={p} onAuthor={onAuthor} />{(p.authors || []).length > 0 && " · "}{[p.journal, p.pub_year].filter(Boolean).join(" · ")}</div>
+      <div className="pm"><AuthorLine p={p} onAuthor={onAuthor} />{(p.authors || []).length > 0 && " · "}{[p.journal, p.pub_year].filter(Boolean).join(" · ")}
+        <span className="src">{isKci(p) ? "KCI" : "PubMed"}</span></div>{/* 12/21 출처 배지: 제목 끝 → 학술지 · 연도 오른쪽 */}
       {(ds.length > 0 || (self == null && p.dataset_title)) && <div className="pd">{label} {ds.slice(0, 3).map((d, i) => (
         <span key={d.dataset_id}>{i > 0 && ", "}<a className="ds" onClick={() => go(`/dataset/${d.dataset_id}`)}>{d.title}</a></span>))}
         {ds.length > 3 && <span className="muted"> 외 {ds.length - 3}</span>}{self == null && p.dataset_title && <span className="ds">{p.dataset_title}</span>}</div>}

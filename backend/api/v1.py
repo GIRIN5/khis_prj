@@ -170,19 +170,17 @@ def _full_meta(conn, d, v, stat, base_url):
 # 상세 화면 '데이터셋 상세 정보' — 연구자(이용자)에게 도움이 되는 항목만 골라 이용자 말로 묶음 (11/30)
 # HealthDCAT-KR 원 항목(55개)·표준 코드·필수 여부는 내부(관리자 화면·DB)에만 둠. 값 없는 행은 보내지 않음.
 # 수집 기간·대상자 수·갱신 주기·개요·키워드·기관명·데이터명은 화면 위쪽에 따로 있으므로 여기서 뺌
-INFO_GROUPS = [   # (묶음, [(속성 코드, 이용자용 이름)]) — 연구자가 묻는 순서: 누구의 데이터 → 무엇이 들어 있나 → 쓸 수 있나 → 누구에게 묻나 (11/30 개편)
-    ("대상과 규모", [("DS_POPULATIONCOVERAGE", "대상"), ("@PERSONS", "대상자 수"), ("DS_TEMPORAL", "수집 기간"), ("DS_NUMBEROFRECORDS", "전체 행(레코드) 수"), ("@AGE", "연령 범위"),
-                    ("DS_SPATIAL", "지역 범위"), ("DS_THEME", "주제"), ("DS_HEALTHTHEME", "보건의료 주제")]),
-    # '데이터 구성'(코딩 체계 · 코드 값 · 파일 형식 · 샘플 정보)은 뺌 (12/1): 앞의 셋은 값 있는 데이터 0건, 샘플 정보는 주소 · 설명 · 파일 이름이 섞여 이용자에게 의미 없음.
-    #   DB 값은 그대로 두고, 코딩 체계 · 코드 값 · 형식은 'HealthDCAT-KR 전체'(standard[])에 계속 나옴. 기관 메타데이터가 채워지면 다시 살릴 것
-    ("이용 조건과 신청", [("DS_ACCESSRIGHTS", "접근 조건"), ("DS_HASPERSONALDATA", "개인정보 포함"), ("DIST_DESCRIPTION", "제공 방식"),
-                        ("DIST_LICENSE", "라이선스"), ("DS_RETENTIONPERIOD", "보관 기간"), ("DS_HASLEGALBASIS", "법적 근거"),
-                        ("@CHANNEL", "신청 창구"), ("@GUIDE", "신청 절차"), ("DIST_ACCESSURL", "신청 주소")]),
-    ("API 제공", [("SVC_TITLE", "서비스명"), ("SVC_ENDPOINTURL", "API 주소"), ("SVC_ENDPOINTDESCRIPTION", "사용 설명")]),
-    ("관리와 문의", [("DS_PUBLISHER", "발행 기관"), ("DS_PUBLISHER_MANAGER", "관리 기관"), ("DS_CONTACTPOINT", "담당자 연락처"),
-                    ("HDP_LAST_UPDATE", "최종 업데이트"), ("DS_HASQUALITYANNOTATION", "품질 정보"), ("CAT_TITLE", "자료집"),
-                    ("CAT_HOMEPAGE", "자료집 홈페이지"), ("REC_MODIFIED", "정보 수정일")]),
+INFO_GROUPS = [   # 12/18 의정원 결정 반영 (「261218_SCR-04_주요항목_구성안_최종」) — 연구자의 판단 순서 4개 묶음 · 18개, 값이 있는 항목만
+    # 대상과 규모 → 주제와 코드(신설) → 이용 조건 → 관리와 문의. API 제공(데이터서비스) · 주제 · 라이선스 · 보관 기간 · 법적 근거 ·
+    # 신청 창구 · 신청 절차 · 발행 기관 · 관리 기관 · 정보 수정일은 뺌 (HealthDCAT-KR 전체 · 신청 카드 · 상단에 그대로)
+    ("대상과 규모", [("DS_POPULATIONCOVERAGE", "대상"), ("@PERSONS", "대상자 수"), ("DS_TEMPORAL", "수집 기간"), ("@AGE", "연령 범위"),
+                    ("DS_NUMBEROFRECORDS", "전체 행(레코드) 수"), ("DS_SPATIAL", "지역 범위")]),
+    ("주제와 코드", [("DS_HEALTHCATEGORY", "보건 범주"), ("DS_HEALTHTHEME", "보건 주제"), ("@DISEASE", "질환 분류"), ("DS_HASCODINGSYSTEM", "코딩 체계")]),
+    ("이용 조건", [("DS_ACCESSRIGHTS", "접근 조건"), ("@DIST", "제공 방식"), ("DIST_ACCESSURL", "접근 URL"), ("DS_HASPERSONALDATA", "개인정보 포함")]),
+    ("관리와 문의", [("DS_CONTACTPOINT", "담당자 연락처"), ("HDP_LAST_UPDATE", "최종 업데이트"), ("CAT_TITLE", "카탈로그"),
+                    ("DS_HASQUALITYANNOTATION", "품질 정보")]),
 ]
+LINK_OF = {"CAT_TITLE": "CAT_HOMEPAGE"}   # 12/18: 카탈로그 이름에 홈페이지 주소를 url 로 (자료집 홈페이지 행은 합침)
 # 비고(HDP_NOTE)는 담당자 작업 메모('[확인필요] …')가 들어 있어 이용자 화면에 내보내지 않음
 
 
@@ -213,9 +211,18 @@ def _info(groups, access=None):
         vals["@PERSONS"] = []
     vals["@CHANNEL"] = [access["apply_channel"]] if access.get("apply_channel") else []
     vals["@GUIDE"] = [access["apply_guide"]] if access.get("apply_guide") else []
+    vals["@DIST"] = list(dict.fromkeys((vals.get("DS_DISTRIBUTION") or []) + (vals.get("DIST_DESCRIPTION") or [])))   # 12/18: 배포방식 + 배포 설명 둘 다
+    kcd = access.get("kcd") or {}
+    vals["@DISEASE"] = [f"{v[4:]} {kcd[v[4:]]}" if v.startswith("KCD:") and v[4:] in kcd else v
+                        for v in (vals.get("DS_HASCODEVALUES") or [])]   # 12/18: 'KCD:C00-D48' → 'C00-D48 신생물(암)'
     out = []
     for name, rows in INFO_GROUPS:
-        items = [{"label": lb, "values": vals.get(code) or []} for code, lb in rows]
+        items = []
+        for code, lb in rows:
+            it = {"label": lb, "values": vals.get(code) or []}
+            if code in LINK_OF and vals.get(LINK_OF[code]):
+                it["url"] = vals[LINK_OF[code]][0]
+            items.append(it)
         g = {"group": name, "items": [i for i in items if i["values"]]}
         # 제공 테이블 칩은 뺌 (12/1) — 이용자에게 필요 없고 실제 데이터에선 거의 비어 있음
         if g["items"]:
@@ -278,7 +285,9 @@ def detail(dataset_id: int, offering_id: int | None = None, version_id: int | No
                                      for e in t.get("elements") or []]} for t in v.get("tables") or []],
         },
         "update_cycle": _meta_val(groups, "HDP_UPDATE_CYCLE"),
-        "info": _info(groups, {"apply_channel": o.get("apply_channel_nm"), "apply_guide": o.get("apply_txt"), "persons": (card or {}).get("persons")}),
+        "info": _info(groups, {"apply_channel": o.get("apply_channel_nm"), "apply_guide": o.get("apply_txt"), "persons": (card or {}).get("persons"),
+                               "kcd": {r["cd"]: r["nm"] for r in conn.execute("""SELECT c.cd, coalesce(c.indct_nm, c.cd_nm) nm FROM hdp.com_cd c
+                                        JOIN hdp.com_cd_group g USING (cd_group_sn) WHERE g.cd_group_cd = 'KCD_CHAPTER'""").fetchall()}}),
         "purpose": _meta_val(groups, "DS_HASPURPOSE"),     # 구축 목적 — 화면은 개요 아래에          # 이용자용 상세 정보 (HealthDCAT-KR 전체 항목은 관리자 API)
         # HealthDCAT-KR 전체 항목 — 화면 맨 아래 '전체 항목 보기'(접힘)용. 항목명 · 값만 (표준 코드 · 필수 여부 · 순번은 내부용) 11/30 가안
         "standard": [{"group": g["label"], "items": [{"label": i["label"], "values": [x["value"] for x in i["values"] if x["value"] not in (None, "")],
