@@ -131,7 +131,8 @@ def rewrite_file(path, report):
         seg = src[a:b]
         try:
             ps = parts_of(seg)
-        except Exception:
+        except Exception as e:  # 조각으로 나눌 수 없는 문자열은 건너뜀
+            print(f"건너뜀(조각 분석 실패): 줄 {n.lineno} — {e}", file=sys.stderr)
             continue
         if not ps:
             continue

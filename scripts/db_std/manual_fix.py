@@ -8,7 +8,8 @@ def rep(f, a, b, cnt=1):
     p = os.path.join(R, f)
     s = open(p, encoding='utf-8').read()
     n = s.count(a)
-    assert n == cnt, (f, n, a[:100])
+    if n != cnt:
+        raise ValueError((f, n, a[:100]))
     open(p, 'w', encoding='utf-8').write(s.replace(a, b))
 
 
@@ -16,7 +17,8 @@ def rex(f, pat, b):
     p = os.path.join(R, f)
     s = open(p, encoding='utf-8').read()
     m = re.search(pat, s, re.S)
-    assert m, (f, pat[:80])
+    if not m:
+        raise ValueError((f, pat[:80]))
     open(p, 'w', encoding='utf-8').write(s[:m.start()] + b + s[m.end():])
 
 

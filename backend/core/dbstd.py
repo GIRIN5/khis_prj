@@ -5,6 +5,8 @@ SQL 은 표준 이름으로 쓰고 결과는 별칭으로 예전 이름을 붙�
 타입이 바뀐 컬럼(참거짓 → Y/N, 날짜 → YYYYMMDD, 연도 → 글자 4자리)은 값을 DB 형식으로 바꿔 넣는 식을 붙임
 대응표 원본: data/db/DB표준화_매핑표_261204.xlsx
 """
+import re
+
 
 # 테이블(예전 이름) → {예전 컬럼: 표준 컬럼}
 COL = {
@@ -743,9 +745,16 @@ CONV = {
 _PUT = {"yn": "CASE (%s)::boolean WHEN true THEN 'Y' WHEN false THEN 'N' END", "ymd": "to_char((%s)::date, 'YYYYMMDD')", "yr": "(%s)::text"}
 
 
+_IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")   # SQL 에 직접 들어가는 컬럼 이름 형식 (시큐어코딩 12/22)
+
+
 def col(table, name):
-    """예전 컬럼 이름 → 표준 이름 (모르는 이름은 그대로 — 잘못 쓰면 DB 가 오류로 알려 줌)"""
-    return COL.get(table, {}).get(name, name)
+    """예전 컬럼 이름 → 표준 이름 (모르는 이름은 그대로 — 잘못 쓰면 DB 가 오류로 알려 줌)
+    SQL 문장에 그대로 들어가므로 영문 소문자 · 숫자 · _ 로 된 이름만 허용"""
+    c = COL.get(table, {}).get(name, name)
+    if not _IDENT.match(c):
+        raise ValueError(f"허용되지 않은 컬럼 이름: {c!r}")
+    return c
 
 
 def set_sql(table, names):

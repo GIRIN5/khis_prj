@@ -19,7 +19,7 @@
      python data_go_kr_fetch.py --url "..." --rows 3 --max-pages 1 --raw
 """
 import argparse, csv, json, os, sys, time
-import xml.etree.ElementTree as ET
+import defusedxml.ElementTree as ET  # 외부 XML 안전하게 읽기 (시큐어코딩 12/22)
 from urllib.parse import unquote
 
 import requests
