@@ -6,4 +6,5 @@ pycryptodome>=3.19
 openpyxl>=3.1
 requests>=2.31
 psycopg-pool>=3.2
+defusedxml>=0.7.1   # 외부 XML 안전하게 읽기 (시큐어코딩 12/22)
 gunicorn>=22.0; sys_platform != "win32"   # 운영 서버(Linux)에서만
