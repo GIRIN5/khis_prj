@@ -148,11 +148,11 @@ function DatasetResults({ q, query }) {
             {view === "table" ? <DatasetTable items={items} />
               : <div className="ds-list">{items.map((d) => <DatasetCard key={d.offering_id || d.dataset_id} d={d} />)}</div>}
             <Pager page={page} total={r.total} size={SIZE} onGo={goPage} />
-            {r.similar?.length > 0 && <SimilarDatasets title="유사한 데이터셋" items={r.similar} />}
+            {r.similar?.length > 0 && <SimilarDatasets title="유사한 데이터셋" items={r.similar} view={view} />}
           </>) : (<>
             <Empty title={q ? `'${q}'와(과) 일치하는 데이터셋이 없습니다` : "조건에 맞는 데이터셋이 없습니다"}>{q ? "검색어를 줄이거나 대화형 AI 검색을 이용해 보세요." : "필터를 해제해 보세요."}
               {q && on("ai_search") && <div className="row center mt"><Btn size="sm" kind="navy" icon="sparkle" onClick={() => go(`/search?tab=ai&q=${encodeURIComponent(q)}`)}>대화형 AI로 검색하기</Btn></div>}</Empty>
-            {r.similar?.length > 0 && <SimilarDatasets title="유사한 데이터셋" items={r.similar} />}
+            {r.similar?.length > 0 && <SimilarDatasets title="유사한 데이터셋" items={r.similar} view={view} />}
           </>)}
         </div>
       </div>
@@ -183,12 +183,13 @@ function FilterChips({ f, setF, labelOf = {} }) {
 }
 
 // 결과가 5건 미만일 때 백엔드가 붙여 주는 유사한 데이터셋 (의미검색, 유사도 기준값 이상) — 5건 먼저, 더 보기로 나머지. 본 결과와 따로 (12/8)
-function SimilarDatasets({ title, items }) {
+function SimilarDatasets({ title, items, view }) {   // 12/22: 카드형 · 테이블형 선택을 따름
   const [all, setAll] = useState(false);
   const shown = all ? items : items.slice(0, 5);
   return (
     <section className="sim-sec"><h3 className="sim-h">{title}<span className="sim-d">검색어와 정확히 일치하지는 않지만, 내용이 비슷한 데이터셋입니다.</span></h3>
-      <div className="ds-list">{shown.map((x) => { const d = fromV1(x); return <DatasetCard key={d.offering_id || d.dataset_id} d={d} />; })}</div>
+      {view === "table" ? <DatasetTable items={shown.map(fromV1)} />
+        : <div className="ds-list">{shown.map((x) => { const d = fromV1(x); return <DatasetCard key={d.offering_id || d.dataset_id} d={d} />; })}</div>}
       {!all && items.length > 5 && <div className="row center mt"><Btn onClick={() => setAll(true)}>유사한 데이터 더 보기 ({items.length - 5})</Btn></div>}
     </section>
   );

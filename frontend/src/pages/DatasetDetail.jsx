@@ -109,7 +109,7 @@ export default function DatasetDetail({ route }) {
 
           <div className="sticky-side">
             <div className="side-card apply-card">
-              <div className="ac-t">{portal ? "포털에서 신청" : `${d.channel !== "공공직접" && d.channel_name ? d.channel_name : "제공기관"}에서 신청`}</div>
+              <div className="ac-t">{portal ? "포털에서 신청" : "데이터 신청"}</div>   {/* 12/22: 창구 이름은 위 배지 · 버튼에만 (세 번 반복되지 않게) */}
               <Btn kind="primary" icon={portal ? "doc" : "ext"} className={`w100 ${applyOff || (!portal && !ac.url) ? "soon" : ""}`}
                 disabled={applyOff || (!portal && !ac.url)} title={applyOff ? SOON : !portal && !ac.url ? "신청 주소 확인 중" : undefined} onClick={apply}>{portal ? "이 데이터로 활용 신청" : `${applyName}에서 신청하기`}</Btn>
               {on("apply") && <Btn icon={inCart ? "check" : "cart"} className="w100" onClick={() => toggle({ dataset_id: id, title, org_nm: d.organization })}>{inCart ? "담음 · 연구계획서 근거" : "담기 (연구계획서 근거로)"}</Btn>}

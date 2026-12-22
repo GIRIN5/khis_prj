@@ -439,7 +439,7 @@ def log_hold(conn, hold, trigger_note=None):
 
 
 # ------------------------------------------------------------------ 상세
-CLASS_ORDER = ["데이터셋", "배포", "데이터서비스", "카탈로그 레코드", "데이터상품", "카탈로그", "포털확장"]
+CLASS_ORDER = ["데이터셋", "배포", "데이터서비스", "카탈로그 레코드", "데이터상품", "데이터 큐레이션", "데이터 품질", "카탈로그", "포털확장"]   # 12/22: 138개 확장 대비 (데이터 큐레이션 · 데이터 품질 묶음)
 CLASS_KO = {"데이터상품": "데이터상품(ndi)", "포털확장": "포털 확장 (의정원 정의서)"}
 OFFERING_SQL = """
   SELECT o.pvsn_sn offering_id, o.pvsn_cd offering_cd, c.cnter_cd channel_cd, o.pvsn_type_cd provider_type_cd, o.aply_mth_cd access_type_cd, o.acs_url_addr access_url, o.aply_cnter_nm apply_channel_nm, o.aply_prcdr_cn apply_txt,
