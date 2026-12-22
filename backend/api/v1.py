@@ -302,8 +302,10 @@ def detail(dataset_id: int, offering_id: int | None = None, version_id: int | No
                                         JOIN hdp.com_cd_group g USING (cd_group_sn) WHERE g.cd_group_cd = 'KCD_CHAPTER'""").fetchall()}}),
         "purpose": _meta_val(groups, "DS_HASPURPOSE"),     # 구축 목적 — 화면은 개요 아래에          # 이용자용 상세 정보 (HealthDCAT-KR 전체 항목은 관리자 API)
         # HealthDCAT-KR 전체 항목 — 화면 맨 아래 '전체 항목 보기'(접힘)용. 항목명 · 값만 (표준 코드 · 필수 여부 · 순번은 내부용) 11/30 가안
-        "standard": [{"group": g["label"], "items": [{"label": i["label"], "values": [x["value"] for x in i["values"] if x["value"] not in (None, "")],
-                                                     "empty": i.get("empty_text") or "-"} for i in g["items"]]} for g in groups if g["class"] != "포털확장"],
+        # 12/22: 값 없는 항목은 보내지 않음('-' 표시 안 함), 묶음 안 항목이 모두 비면 묶음도 보내지 않음 — 공식 API(API-02 standard[])와 같게
+        "standard": [sg for sg in ({"group": g["label"], "items": [{"label": i["label"], "values": vs} for i in g["items"]
+                                                                for vs in [[x["value"] for x in i["values"] if x["value"] not in (None, "")]] if vs]}
+                                 for g in groups if g["class"] != "포털확장") if sg["items"]],
         "version": {"version_id": v["dataset_version_id"], "seq": v["version_seq"], "status": v["status"],
                     "is_current": v["dataset_version_id"] == d["current_version_id"],
                     "list": conn.execute("""SELECT datst_ver_sn version_id, ver_seq seq, stts_cd status, aplcn_bgng_dt valid_from,

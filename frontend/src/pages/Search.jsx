@@ -424,11 +424,12 @@ function AiTurn({ t }) {
                   {descOf[d.dataset_id] && <div className="d ai-fade">{descOf[d.dataset_id]}</div>}
                   {d.papers?.length > 0 && <div className="ai-rp ai-fade" style={{ animationDelay: `${300 + i * 90}ms` }}>   {/* 12/21 관련 연구: 주요 연구자 · 편수(전체 보기) 한 줄 + 논문 3편 */}
                     <div className="ai-rp-h">
+                      {/* 12/22: 논문 n편 전체 보기를 앞(왼쪽)에, 주요 연구자는 뒤(오른쪽)에 */}
+                      <button type="button" className="ai-rp-all" onClick={() => setDsPop(d)}><span>논문 <b>{Number(d.paper_total).toLocaleString()}</b>편 전체 보기</span>
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5" /></svg></button>
                       {d.researchers?.length > 0 && <div className="who-row"><span className="lb" title="관련 연구 전체에서 논문이 많은 연구자">주요 연구자</span>
                         {d.researchers.map((x) => <button type="button" key={x.researcher_id} className="who" title={`${x.org ? x.org + " · " : ""}이 연구자의 논문 보기`}
-                          onClick={() => setWho(x.researcher_id)}>{x.name}<em>{x.n}편</em></button>)}</div>}
-                      <button type="button" className="ai-rp-all" onClick={() => setDsPop(d)}><span>논문 <b>{Number(d.paper_total).toLocaleString()}</b>편 전체 보기</span>
-                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5" /></svg></button></div>
+                          onClick={() => setWho(x.researcher_id)}>{x.name}<em>{x.n}편</em></button>)}</div>}</div>
                     <ul>{d.papers.map((p) => <li key={p.pmid}>
                       <a className="rt" onClick={() => openPaper(p.pmid)}>{p.title}</a>
                       {p.title_en && p.title_en !== p.title && <div className="rt2">{p.title_en}</div>}   {/* 12/21 영문 제목 */}
