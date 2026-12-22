@@ -93,11 +93,15 @@ export function Btn({ kind = "", size = "", icon, children, className = "", ...r
   );
 }
 
+/** 외부 주소는 http(s)로 시작할 때만 링크로 씀 — javascript: 같은 주소 차단 (시큐어코딩 12/22) */
+export const safeUrl = (u) => (/^https?:\/\//i.test(String(u || "")) ? u : undefined);
+
 /** 수집 자료의 원본 페이지를 새 창으로 엶 (목록 행 클릭과 겹치지 않게 전파 차단) */
 export function SourceBtn({ url, label = "원본" }) {
-  if (!url) return null;
+  const href = safeUrl(url);
+  if (!href) return null;
   return (
-    <a className="btn sm src-btn" href={url} target="_blank" rel="noreferrer" title={url} onClick={(e) => e.stopPropagation()}>
+    <a className="btn sm src-btn" href={href} target="_blank" rel="noreferrer" title={href} onClick={(e) => e.stopPropagation()}>
       <Icon n="link" />{label}
     </a>
   );

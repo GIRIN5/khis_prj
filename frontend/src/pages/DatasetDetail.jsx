@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { go } from "../router";
 import { useCart } from "../store";
-import { Badge, Btn, Empty, Icon, Overlay, Pager, Spinner } from "../components/ui";
+import { Badge, Btn, Empty, Icon, Overlay, Pager, Spinner, safeUrl } from "../components/ui";
 import { on, SOON } from "../features";
 import { fmtN, KwChip, PaperCard, ResearcherDrawer } from "../components/Catalog";
 
@@ -162,7 +162,7 @@ function InfoGroups({ d }) {
       <h4 className="ig-title"><Icon n={GROUP_ICON[g.group] || "list"} />{g.group}</h4>
       {g.items.length > 0 && <table className="info-tbl"><tbody>{g.items.map((i) => (
         <tr key={i.label}><th>{i.label}</th>
-          <td>{i.values.map((v, k) => <div key={k} className="v" style={{ whiteSpace: "pre-wrap" }}>{i.url && k === 0 ? <a href={i.url} target="_blank" rel="noreferrer">{v} ↗</a>   /* 12/18 카탈로그 + 홈페이지 */
+          <td>{i.values.map((v, k) => <div key={k} className="v" style={{ whiteSpace: "pre-wrap" }}>{safeUrl(i.url) && k === 0 ? <a href={safeUrl(i.url)} target="_blank" rel="noreferrer">{v} ↗</a>   /* 12/18 카탈로그 + 홈페이지 */
             : isUrl(v) ? <a href={v} target="_blank" rel="noreferrer">{v}</a> : /^\d{4,}$/.test(v) ? Number(v).toLocaleString() : v}</div>)}</td></tr>))}
       </tbody></table>}
     </div>))}

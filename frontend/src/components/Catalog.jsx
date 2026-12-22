@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { go } from "../router";
 import { useCart } from "../store";
-import { Badge, Btn, Empty, Icon, Overlay, Pager } from "./ui";
+import { Badge, Btn, Empty, Icon, Overlay, Pager, safeUrl } from "./ui";
 import { on, SOON } from "../features";
 
 export const fmtN = (v) => (v === null || v === undefined || v === "" ? "-" : Number(v).toLocaleString());
@@ -179,7 +179,7 @@ function LinkMark({ p }) {
 /** 논문 원문 주소 (12/1): 논문 상세 화면은 잠시 끄고 원문(PubMed · KCI)으로 바로 연결 */
 export const paperUrl = (p) => {
   const id = typeof p === "object" ? p.pmid : p;
-  return (typeof p === "object" && p.url) || (String(id || "").startsWith("ART") ? KCI_URL(id) : `https://pubmed.ncbi.nlm.nih.gov/${id}/`);
+  return (typeof p === "object" && safeUrl(p.url)) || (String(id || "").startsWith("ART") ? KCI_URL(id) : `https://pubmed.ncbi.nlm.nih.gov/${id}/`);
 };
 export const openPaperUrl = (p) => window.open(paperUrl(p), "_blank", "noopener");
 
