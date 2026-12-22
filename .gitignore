@@ -20,3 +20,5 @@ Claude outputs/
 
 # 작업용 임시 파일 (12/8)
 scripts/db_std/_*
+
+*.dump
