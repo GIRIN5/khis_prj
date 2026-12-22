@@ -53,11 +53,13 @@ def parse(s):
         if t[i][0] == "(":
             i += 1
             n = expr()
-            assert t[i][0] == ")", "괄호 짝이 맞지 않음"
+            if t[i][0] != ")":
+                raise ValueError("괄호 짝이 맞지 않음")
             i += 1
             return n
         x = t[i]; i += 1
-        assert x[0] == "T", f"검색어 자리에 {x}"
+        if x[0] != "T":
+            raise ValueError(f"검색어 자리에 {x}")
         return ("T", x[1], x[2], x[3])
 
     def expr():
@@ -72,7 +74,8 @@ def parse(s):
         return n
 
     n = expr()
-    assert i == len(t), "검색식 끝에 남은 글자"
+    if i != len(t):
+        raise ValueError("검색식 끝에 남은 글자")
     return n
 
 

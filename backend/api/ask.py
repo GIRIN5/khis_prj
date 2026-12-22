@@ -4,6 +4,7 @@
 기능 스위치: ai_search (backend/core/ops.py)
 """
 import json
+import logging
 import re
 import time
 
@@ -19,6 +20,8 @@ from backend.services import search as SR
 from backend.services import chat_search as CS
 from backend.api import v1 as V1
 from backend.services.ai_gateway import AIError, generate
+
+log = logging.getLogger("hdp.chat")
 
 router = APIRouter(tags=["ai-search"])
 
@@ -154,8 +157,8 @@ def _prepare(conn, q, hist=()):
             f = V1.ai_facts(conn, d["dataset_id"], d.get("offering_id"))
             if f:
                 lines.append(f"    상세: {f}")
-        except Exception:  # noqa: BLE001 - 상세를 못 읽어도 답변은 진행
-            pass
+        except Exception as e:  # noqa: BLE001 - 상세를 못 읽어도 답변은 진행
+            log.warning("AI 근거용 상세 읽기 실패 (dataset_id=%s): %s", d.get("dataset_id"), e)
     refs, seen = [], set()               # 근거 논문 (같은 논문 한 번만) — 요약의 배경 사실은 이 논문들의 요약 · 초록에서만 (12/17)
     for p in linked + out["papers"]:
         k2 = (p.get("source"), p.get("pmid"))

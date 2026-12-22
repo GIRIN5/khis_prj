@@ -27,7 +27,7 @@ import json
 import re
 import sys
 import time
-import xml.etree.ElementTree as ET
+import defusedxml.ElementTree as ET  # 외부 XML 안전하게 읽기 (시큐어코딩 12/22)
 from pathlib import Path
 
 import httpx

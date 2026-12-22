@@ -11,7 +11,8 @@ for d, _, fs in os.walk(root):
         p = os.path.join(d, f); src = open(p, encoding='utf-8').read()
         try:
             tree = ast.parse(src)
-        except Exception:
+        except Exception as e:  # 구문 분석이 안 되는 파일은 건너뜀
+            print(f"건너뜀(구문 분석 실패): {p} — {e}", file=sys.stderr)
             continue
         for n in ast.walk(tree):
             if isinstance(n, ast.Constant) and isinstance(n.value, str):
