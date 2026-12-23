@@ -21,6 +21,10 @@ import time
 import httpx
 
 from backend.core import config
+from backend.core.db import Borrow
+
+log = logging.getLogger("hdp.ai")
+CONNECT_TIMEOUT = 5      # 연결 자체가 안 되면(방화벽 등) 오래 기다리지 않고 다음 연결로
 
 NVIDIA_BASE = "https://integrate.api.nvidia.com/v1"
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
@@ -38,6 +42,14 @@ class AIUnavailable(AIError):
 
 
 # ------------------------------------------------------------------ 공통
+def _timeout(p) -> httpx.Timeout:
+    return httpx.Timeout(p.get("timeout_s") or config.AI_TIMEOUT, connect=CONNECT_TIMEOUT)
+
+
+def _gemini_headers(key) -> dict:
+    return {"x-goog-api-key": key}          # 주소(?key=)에 넣으면 로그 · 오류 글에 키가 남음
+
+
 def _key(ep) -> str:
     name = ep.get("key_env") or {"nvidia": "NVIDIA_API_KEY", "gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}.get(ep["provider"], "")
     return (getattr(config, name, None) or os.getenv(name, "") or "").strip() if name else ""
@@ -130,6 +142,18 @@ CALL_SQL = """SELECT c.clot_sn call_id, c.task_mdl_cd model_id, c.mdl_lnkg_cd en
 
 def log_call(conn, *, model_id, ep, input_chars, output_chars, latency_ms, ok, error_msg=None, tokens_in=None,
              tokens_out=None, item_cnt=None, fallback_rank=0, ref_type=None, ref_id=None):
+    if getattr(conn, "kind", None) == "read":      # 대기 DB 는 읽기 전용 — 기록은 주 DB 에
+        conn = Borrow("write")
+    try:
+        return _insert_call(conn, model_id, ep, input_chars, output_chars, latency_ms, ok, error_msg, tokens_in, tokens_out, item_cnt,
+                            fallback_rank, ref_type, ref_id)
+    except Exception as e:  # noqa: BLE001 - 기록 실패가 응답을 막지 않게
+        log.warning("AI 호출 기록 실패: %s", str(e)[:120])
+        return None
+
+
+def _insert_call(conn, model_id, ep, input_chars, output_chars, latency_ms, ok, error_msg, tokens_in, tokens_out, item_cnt,
+                 fallback_rank, ref_type, ref_id):
     return conn.execute(
         """INSERT INTO hdp.ai_clot_log (task_mdl_cd, mdl_lnkg_cd, inpt_ltr_cnt, otpt_ltr_cnt,
            inpt_tkn_cnt, otpt_tkn_cnt, prcs_nocs, rspns_hr_ms, scs_yn, err_cn, lnkg_rnk, task_se_nm, task_trgt_sn)
@@ -152,7 +176,7 @@ def _chat_openai(ep, key, system, user, p, want_json):
     # 추론(생각) 끄기: 업무 모델 params_json 의 "thinking": false. Nemotron 계열만 이 설정을 받음 (11/18 실측: 연구 설계 17→5초, 문서 섹션 12→1.7초)
     if p.get("thinking") is False and "nemotron" in (ep.get("model_name") or "").lower():
         body["chat_template_kwargs"] = {**body.get("chat_template_kwargs", {}), "enable_thinking": False}
-    r = httpx.post(f"{base}/chat/completions", json=body, timeout=p.get("timeout_s") or config.AI_TIMEOUT,
+    r = httpx.post(f"{base}/chat/completions", json=body, timeout=_timeout(p),
                    headers={"Authorization": f"Bearer {key}"} if key else {})
     _raise_for(r)
     j = r.json()
@@ -165,8 +189,8 @@ def _chat_gemini(ep, key, system, user, p, want_json):
     gen = {"temperature": p.get("temperature", 0.3), "maxOutputTokens": max(4096, p.get("max_tokens", 2000) * 2)}
     if want_json:
         gen["responseMimeType"] = "application/json"
-    r = httpx.post(f"{GEMINI_BASE}/models/{ep['model_name']}:generateContent", params={"key": key},
-                   timeout=p.get("timeout_s") or config.AI_TIMEOUT,
+    r = httpx.post(f"{GEMINI_BASE}/models/{ep['model_name']}:generateContent", headers=_gemini_headers(key),
+                   timeout=_timeout(p),
                    json={"systemInstruction": {"parts": [{"text": system}]},
                          "contents": [{"role": "user", "parts": [{"text": user}]}], "generationConfig": gen})
     _raise_for(r)
@@ -191,7 +215,7 @@ def _chat_anthropic(ep, key, system, user, p, want_json):
             "system": (p.get("system_prefix") + "\n" if p.get("system_prefix") else "") + system,
             "messages": [{"role": "user", "content": user}]}
     r = httpx.post(f"{(ep.get('base_url') or ANTHROPIC_BASE).rstrip('/')}/messages", json=body,
-                   timeout=p.get("timeout_s") or config.AI_TIMEOUT,
+                   timeout=_timeout(p),
                    headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
     _raise_for(r)
     j = r.json()
@@ -213,7 +237,7 @@ def _embed_openai(ep, key, texts, kind):
         body = {"model": ep["model_name"], "input": texts[i:i + 16], "encoding_format": "float"}
         if ep["provider"] == "nvidia":
             body.update(input_type=kind, truncate="END")      # NVIDIA 검색용 임베딩은 질의/문서 구분 필요
-        r = httpx.post(f"{base}/embeddings", json=body, timeout=config.AI_TIMEOUT,
+        r = httpx.post(f"{base}/embeddings", json=body, timeout=_timeout(ep),
                        headers={"Authorization": f"Bearer {key}"} if key else {})
         _raise_for(r)
         out += [d["embedding"] for d in sorted(r.json()["data"], key=lambda d: d.get("index", 0))]
@@ -243,13 +267,13 @@ def _embed_gemini(ep, key, texts, kind):
         if ep.get("dims") and v2:
             for q in reqs:
                 q["outputDimensionality"] = int(ep["dims"])
-        r = httpx.post(f"{GEMINI_BASE}/models/{ep['model_name']}:batchEmbedContents", params={"key": key},
-                       json={"requests": reqs}, timeout=config.AI_TIMEOUT)
+        r = httpx.post(f"{GEMINI_BASE}/models/{ep['model_name']}:batchEmbedContents", headers=_gemini_headers(key),
+                       json={"requests": reqs}, timeout=_timeout(ep))
         if v2 and r.status_code in (400, 404):          # 묶음 호출을 안 받으면 한 건씩
             for q in reqs:
                 body = {k: v for k, v in q.items() if k != "model"}
-                r1 = httpx.post(f"{GEMINI_BASE}/models/{ep['model_name']}:embedContent", params={"key": key},
-                                json=body, timeout=config.AI_TIMEOUT)
+                r1 = httpx.post(f"{GEMINI_BASE}/models/{ep['model_name']}:embedContent", headers=_gemini_headers(key),
+                                json=body, timeout=_timeout(ep))
                 _raise_for(r1)
                 out.append(r1.json()["embedding"]["values"])
             continue
@@ -293,10 +317,12 @@ def generate(conn, model_id, system, user, *, want_json=False, ref_type=None, re
     if m["status"] == "중지":
         raise AIUnavailable(f"관리자가 '{m['model_nm']}' 사용을 중지했습니다 (관리자 > AI 모델 관리)")
     p = {**(m["params"] or {}), **(params or {})}
-    attempts = []
+    attempts, began = [], time.time()
     for rank, ep in enumerate(chain_endpoints(conn, m)):
         if ep["kind"] != "chat":
             continue
+        if p.get("deadline_s") and time.time() - began > p["deadline_s"]:     # 화면이 기다리는 호출은 전체 시간도 제한
+            break
         if ep["status"] != "사용":
             attempts.append({"endpoint_id": ep["endpoint_id"], "error": "연결 중지 상태"})
             continue
@@ -345,7 +371,7 @@ def _stream_openai(ep, key, system, user, p):
     body.update(p.get("extra_body") or {})
     if p.get("thinking") is False and "nemotron" in (ep.get("model_name") or "").lower():
         body["chat_template_kwargs"] = {**body.get("chat_template_kwargs", {}), "enable_thinking": False}
-    with httpx.stream("POST", f"{base}/chat/completions", json=body, timeout=p.get("timeout_s") or config.AI_TIMEOUT,
+    with httpx.stream("POST", f"{base}/chat/completions", json=body, timeout=_timeout(p),
                       headers={"Authorization": f"Bearer {key}"} if key else {}) as r:
         if r.status_code >= 400:
             r.read()
@@ -358,8 +384,8 @@ def _stream_openai(ep, key, system, user, p):
 
 def _stream_gemini(ep, key, system, user, p):
     gen = {"temperature": p.get("temperature", 0.3), "maxOutputTokens": max(4096, p.get("max_tokens", 2000) * 2)}
-    with httpx.stream("POST", f"{GEMINI_BASE}/models/{ep['model_name']}:streamGenerateContent", params={"key": key, "alt": "sse"},
-                      timeout=p.get("timeout_s") or config.AI_TIMEOUT,
+    with httpx.stream("POST", f"{GEMINI_BASE}/models/{ep['model_name']}:streamGenerateContent", params={"alt": "sse"}, headers=_gemini_headers(key),
+                      timeout=_timeout(p),
                       json={"systemInstruction": {"parts": [{"text": system}]},
                             "contents": [{"role": "user", "parts": [{"text": user}]}], "generationConfig": gen}) as r:
         if r.status_code >= 400:
@@ -378,7 +404,7 @@ def _stream_anthropic(ep, key, system, user, p):
             "system": (p.get("system_prefix") + "\n" if p.get("system_prefix") else "") + system,
             "messages": [{"role": "user", "content": user}]}
     with httpx.stream("POST", f"{(ep.get('base_url') or ANTHROPIC_BASE).rstrip('/')}/messages", json=body,
-                      timeout=p.get("timeout_s") or config.AI_TIMEOUT,
+                      timeout=_timeout(p),
                       headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}) as r:
         if r.status_code >= 400:
             r.read()
@@ -460,9 +486,9 @@ def embed_endpoint(conn):
     return eps[0]
 
 
-def embed(conn, texts, kind="passage", ref_type=None):
+def embed(conn, texts, kind="passage", ref_type=None, timeout_s=None):
     """반환: (벡터 목록, endpoint_id). kind = passage(문서) / query(검색어)"""
-    ep = embed_endpoint(conn)
+    ep = {**embed_endpoint(conn), "timeout_s": timeout_s}
     if ep["status"] != "사용":
         raise AIUnavailable(f"임베딩 연결({ep['endpoint_id']})이 중지 상태입니다")
     key = _key(ep)
@@ -497,7 +523,7 @@ def rerank(conn, query, passages, ref_type=None):
         raise AIUnavailable(f"리랭커 API 키 없음 (.env 의 {ep['key_env']})")
     t0 = time.time()
     try:
-        r = httpx.post(ep["base_url"], timeout=config.AI_TIMEOUT, headers={"Authorization": f"Bearer {key}"},
+        r = httpx.post(ep["base_url"], timeout=_timeout(ep), headers={"Authorization": f"Bearer {key}"},
                        json={"model": ep["model_name"], "query": {"text": query[:2000]},
                              "passages": [{"text": (p or "")[:2000]} for p in passages], "truncate": "END"})
         _raise_for(r)
@@ -529,7 +555,7 @@ def check_endpoint(conn, endpoint_id):
             v = EMBED[ep["provider"]](ep, key, ["연결 점검"], "query")[0]
             msg = f"정상 (벡터 {len(v)}차원)"
         elif ep["kind"] == "rerank":
-            r = httpx.post(ep["base_url"], timeout=config.AI_TIMEOUT, headers={"Authorization": f"Bearer {key}"},
+            r = httpx.post(ep["base_url"], timeout=_timeout(ep), headers={"Authorization": f"Bearer {key}"},
                            json={"model": ep["model_name"], "query": {"text": "당뇨 코호트"},
                                  "passages": [{"text": "diabetes cohort"}, {"text": "weather"}]})
             _raise_for(r)

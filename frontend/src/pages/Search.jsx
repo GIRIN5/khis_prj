@@ -42,6 +42,8 @@ export default function Search({ route }) {
 const LIST_KEYS = ["category", "health_theme", "health_category", "topic", "org", "apply_type"];
 const fromQuery = (query) => {
   const o = { yf: query.year_from || "", yt: query.year_to || "" };
+  ["yf", "yt"].forEach((k) => { if (!/^\d{4}$/.test(o[k])) o[k] = ""; });
+  if (o.yf && o.yt && o.yf > o.yt) [o.yf, o.yt] = [o.yt, o.yf];     // 예전 주소에 거꾸로 든 기간은 바로잡음 (12/23)
   LIST_KEYS.forEach((k) => { o[k] = query[k] ? String(query[k]).split(/,(?![^(]*\))/).filter(Boolean) : []; });
   return o;
 };
@@ -142,8 +144,12 @@ function DatasetResults({ q, query }) {
           <div className="fgroup fold"><button type="button" className="ft fold-h" aria-expanded={!!(fopen.year || f.yf || f.yt)} onClick={() => setFopen((o) => ({ ...o, year: !o.year }))}>
               수집 기간<span className="fold-m">{fopen.year || f.yf || f.yt ? "접기" : "연도 선택"}<i className={fopen.year || f.yf || f.yt ? "up" : ""} /></span></button>
             {(fopen.year || f.yf || f.yt) && <div className="fyears">   {/* 12/16: 직접 입력 → 연도 선택 */}
-              <select value={f.yf} onChange={(e) => setF({ ...f, yf: e.target.value })}><option value="">시작</option>{YEARS.map((y) => <option key={y} value={y}>{y}</option>)}</select>~
-              <select value={f.yt} onChange={(e) => setF({ ...f, yt: e.target.value })}><option value="">종료</option>{YEARS.map((y) => <option key={y} value={y}>{y}</option>)}</select></div>}
+              {/* 12/23: 시작은 종료 이전, 종료는 시작 이후 연도만 목록에 나옴 — 거꾸로 된 기간은 고를 수 없음 */}
+              <select aria-label="수집 기간 시작 연도" className={f.yf ? "on" : ""} value={f.yf} onChange={(e) => setF((x) => ({ ...x, yf: e.target.value }))}>
+                <option value="">시작 연도</option>{YEARS.filter((y) => !f.yt || y <= f.yt).map((y) => <option key={y} value={y}>{y}년</option>)}</select>
+              <span aria-hidden="true">~</span>
+              <select aria-label="수집 기간 종료 연도" className={f.yt ? "on" : ""} value={f.yt} onChange={(e) => setF((x) => ({ ...x, yt: e.target.value }))}>
+                <option value="">종료 연도</option>{YEARS.filter((y) => !f.yf || y >= f.yf).map((y) => <option key={y} value={y}>{y}년</option>)}</select></div>}
           </div>
         </aside>
         <div className={`res-main${busy && r && !r.error ? " busy" : ""}`} aria-busy={busy}>
@@ -169,12 +175,13 @@ function DatasetResults({ q, query }) {
 
 const CHIP_GROUPS = [["category", "데이터 유형"], ["health_theme", "보건 주제"], ["health_category", "데이터 범주"], ["topic", "질병분류"],
   ["org", "제공 기관"], ["apply_type", "신청 방식"]];
+const yearLabel = ({ yf, yt }) => (yf && yt ? (yf === yt ? `${yf}년` : `${yf}~${yt}년`) : yf ? `${yf}년 이후` : `${yt}년 이전`);
 const EMPTY_F = { category: [], topic: [], org: [], apply_type: [], yf: "", yt: "", health_category: [], health_theme: [] };
 function FilterChips({ f, setF, labelOf = {} }) {
   const chips = [];
   CHIP_GROUPS.forEach(([k, g]) => (f[k] || []).forEach((v) => chips.push({ key: `${k}:${v}`, g, label: (labelOf[k] || ((x) => x))(v),
     off: () => setF((x) => ({ ...x, [k]: (x[k] || []).filter((y) => y !== v) })) })));
-  if (f.yf || f.yt) chips.push({ key: "year", g: "수집 기간", label: `${f.yf || ""}~${f.yt || ""}`, off: () => setF((x) => ({ ...x, yf: "", yt: "" })) });
+  if (f.yf || f.yt) chips.push({ key: "year", g: "수집 기간", label: yearLabel(f), off: () => setF((x) => ({ ...x, yf: "", yt: "" })) });
   if (!chips.length) return null;
   return (
     <div className="fchips" role="group" aria-label="적용 필터">
@@ -412,7 +419,7 @@ function AiTurn({ t }) {
         <div className="who"><Icon n="sparkle" />AI 검색 도우미</div>
         <div className="bubble">
           {!r ? (t.st === "error"      // 근거를 고르기 전에 실패하면(서버 오류 등) 계속 '고르는 중'으로 남지 않게 (12/8)
-              ? <div className="muted">검색을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요. ({(t.err || "").slice(0, 120)})</div>
+              ? <div className="muted">{t.err || "지금은 답변을 준비하지 못했습니다. 잠시 후 다시 질문해 주세요."}</div>
               : <div className="ai-wait"><div className="ai-stage"><Spinner ai /> 질문에 맞는 근거 데이터셋을 고르는 중…</div>
                   {[0, 1, 2].map((i) => <div key={i} className="ai-skel" style={{ animationDelay: `${i * 120}ms` }}><span className="sk w40" /><span className="sk w25" /><span className="sk w90" /><span className="sk w70" /></div>)}</div>)
             : <>
@@ -421,7 +428,7 @@ function AiTurn({ t }) {
                       {ans.pts.length > 0 && <ul className="ai-pts">{ans.pts.map((x, i) => { const m = x.match(/^([^:：]{1,14})[:：]\s*(.*)$/);
                         return <li key={i} className="ai-fade">{m ? <><b>{m[1]}</b>{m[2]}</> : x}</li>; })}</ul>}{!ans.items.length && caret}</div>)
                   : <div className="body"><Linkified text={(t.a || "").replace(/\[\s*D(\d+)\s*\]/gi, (m, n) => r?.datasets?.[Number(n) - 1]?.title || m)} datasets={datasets} papers={papers} onPaper={openPaper} />{caret}</div>)
-                : t.st === "error" ? <div className="muted">AI 연결 실패 - 아래 근거 데이터셋만 보여 드립니다. ({(t.err || "").slice(0, 120)})</div>
+                : t.st === "error" ? <div className="muted">{cards.length ? "지금은 AI 답변을 만들 수 없어, 질문과 관련된 데이터셋을 먼저 보여 드립니다." : "지금은 AI 답변을 만들 수 없습니다. 잠시 후 다시 질문해 주세요."}</div>
                 : <div className="ai-sum ai-sum-skel ai-in"><div className="ai-stage"><Spinner ai /> 근거 {cards.length}건을 읽고 답변을 정리하는 중…</div><span className="sk w90" /><span className="sk w70" /><span className="sk w50" /></div>}
               {cards.map((d, i) => (
                 <div key={d.dataset_id} className="ai-item ai-in" style={{ animationDelay: `${120 + i * 90}ms` }}>
@@ -448,7 +455,7 @@ function AiTurn({ t }) {
                 </div>))}
               {structured && ans.items.length > 0 && caret}
             </>}
-          {t.st === "error" && t.a && <div className="muted small">{t.err}</div>}
+          {t.st === "error" && t.a && <div className="muted small">답변이 중간에 끊겼습니다. 잠시 후 다시 질문해 주세요.</div>}
           {t.st === "done" && <div className="foot ai-fade">시스템이 먼저 고른 데이터셋·논문만 근거로 답합니다. AI가 쓴 설명은 틀릴 수 있으니 상세 화면에서 확인해 주세요.</div>}
           {dsPop && <DatasetPapersPop d={dsPop} onClose={() => setDsPop(null)} onWho={setWho} />}
           {who && <ResearcherDrawer id={who} onClose={() => setWho(null)} />}

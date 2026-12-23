@@ -19,6 +19,7 @@ from backend.api.detail_extra import _event
 from backend.core import config
 from backend.core.db import read_db, write_conn
 from backend.services import search as SR
+from backend.services.chat_search import has_pii
 
 class UTF8JSON(JSONResponse):
     media_type = "application/json; charset=utf-8"     # 문자 집합을 밝혀 둠 — 안 밝히면 일부 도구(PowerShell 5 등)가 한글을 깨뜨림
@@ -172,7 +173,7 @@ def datasets_search(request: Request, conn=Depends(read_db)):
                                                                            if request.query_params.get("category") else [])] or None
     if q:
         with write_conn() as w:
-            _event(w, "SEARCH", None, q[:500])
+            _event(w, "SEARCH", None, None if has_pii(q) else q[:500])
     try:
         r = SR.search(conn, q, _list(request, "dataType"), topic, _list(request, "org"), y1, y2, None, sort, limit=100000, similar=True)
     except Exception:  # noqa: BLE001 - 검색 함수 장애

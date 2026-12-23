@@ -8,11 +8,13 @@ import logging
 import re
 import time
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 
-from backend.core.db import db as _db, read_conn, write_conn
+from backend.core import config
+from backend.core.db import Borrow, db as _db
+from backend.core.guard import RateLimit
 from backend.services import ai_gateway as G
 from backend.services import metadata as M
 from backend.services import papers as P
@@ -24,10 +26,10 @@ from backend.services.ai_gateway import AIError, generate
 log = logging.getLogger("hdp.chat")
 
 router = APIRouter(tags=["ai-search"])
-
-
-def _ai_fail(e):
-    raise HTTPException(503, {"message": str(e), "attempts": getattr(e, "attempts", [])})
+LIMIT = RateLimit(config.CHAT_LIMIT_MIN, config.CHAT_LIMIT_DAY)
+LIMIT_MESSAGE = "짧은 시간에 질문이 많아 잠시 멈췄습니다. 잠시 후 다시 시도해 주세요."
+FAIL_MESSAGE = "지금은 AI 답변을 만들 수 없습니다. 잠시 후 다시 질문해 주세요."     # 원인(연결 이름 · 오류 원문)은 로그에만
+MAX_Q = 1000
 
 
 INTENT_PAPER = r"논문|선행\s*연구|문헌|연구\s*(성과|사례|결과|실적|동향)|publication|paper"
@@ -84,7 +86,8 @@ HIST_CHARS = 8000
 def _history(b):
     """화면이 보낸 직전 대화 [{q, a, terms}] — 형식이 이상한 것은 버리고 최근 MAX_TURNS 개만, 답변은 600자까지"""
     out = []
-    for h in (b.get("history") or [])[-MAX_TURNS:]:
+    items = b.get("history")
+    for h in (items if isinstance(items, list) else [])[-MAX_TURNS:]:
         if isinstance(h, dict) and str(h.get("q") or "").strip():
             out.append({"q": str(h["q"]).strip()[:300], "a": str(h.get("a") or "")[:800], "terms": str(h.get("terms") or "")[:100]})
     while out and sum(len(h["q"]) + len(h["a"]) for h in out) > HIST_CHARS:   # 너무 길면 오래된 문답부터 뺌
@@ -106,8 +109,7 @@ def _prepare(conn, q, hist=()):
     # 12/9 V0017: 질문 해석(AI, 저장) → 후보 20 → 등급(AI) → 서버가 0.7 이상 최대 5개 확정(저장) — backend/services/chat_search.py
     prev = (hist[-1]["terms"] or topic_terms(hist[-1]["q"])) if hist else ""
     def _side(terms, intent):            # 주제어로 논문 찾기 — 근거 데이터셋 고르는 동안 같이 (12/9 속도). 번역(AI)은 논문 질문일 때만
-        with read_conn() as c2:
-            return P.search_linked(c2, terms, limit=6, translate=(intent == "paper"))
+        return P.search_linked(Borrow("read"), terms, limit=6, translate=(intent == "paper"))
     res = CS.pick(conn, q, prev, side=_side)
     if res["datasets"] is None:          # 해석 실패 · 데이터 질문 아님 → 예전 규칙(주제어 규칙 + 후보 8건을 답변 AI 가 고름)
         terms = _terms(q, hist)
@@ -183,15 +185,20 @@ def _prepare(conn, q, hist=()):
 
 
 def _q(b):
-    q = (b.get("q") or "").strip()
+    q = str(b.get("q") or "").replace("\x00", " ").strip()
     if not q:
         raise HTTPException(422, "질문을 입력하세요")
+    if len(q) > MAX_Q:
+        raise HTTPException(422, f"질문은 {MAX_Q}자 이내로 입력해 주세요")
     return q
 
 
 @router.post("/api/v2/ask")
-def ask(b: dict = Body(...), conn=Depends(_db)):
+def ask(request: Request, b: dict = Body(...)):
     """한 번에 받기 — 답변이 다 만들어진 뒤 응답 (외부 연계·시험용)"""
+    if not LIMIT.allow(request.client.host if request.client else None):
+        raise HTTPException(429, LIMIT_MESSAGE)
+    conn = Borrow("write")
     out, user = _prepare(conn, _q(b), _history(b))
     if user is None:
         return out
@@ -199,7 +206,8 @@ def ask(b: dict = Body(...), conn=Depends(_db)):
         text, meta = generate(conn, "ai-search", ASK_SYSTEM, user, ref_type="ask")
         out["answer"], out["ai"] = text, {k: meta[k] for k in ("model_name", "latency_ms", "fallback")}
     except AIError as e:
-        out["answer"], out["ai_error"] = None, str(e)[:300]
+        log.warning("대화형 AI 답변 실패: %s", str(e)[:300])
+        out["answer"], out["ai_error"] = None, FAIL_MESSAGE
     return out
 
 
@@ -208,12 +216,14 @@ def _sse(event, data):
 
 
 @router.post("/api/v2/ask/stream")
-def ask_stream(b: dict = Body(...), conn=Depends(_db)):
+def ask_stream(request: Request, b: dict = Body(...)):
     """실시간 받기 (11/26, 화면에서 씀) — Server-Sent Events(text/event-stream)
     요청: {"q": 질문, "history": [{"q": 앞 질문, "a": 앞 답변, "terms": 앞 주제어}, …]} — history 는 이어서 묻기용(선택, 최근 3개만 씀, 서버에 저장 안 함)
     event: meta  → 근거 데이터셋·논문 (answer 는 null)  ·  event: delta → 답변 글 조각 {"t": "..."} (여러 번)
     event: done  → {"ai": {model_name, latency_ms, first_token_ms, fallback}}  ·  event: error → {"message": "..."}"""
-    q = _q(b)
+    q, conn = _q(b), Borrow("write")
+    if not LIMIT.allow(request.client.host if request.client else None):
+        return StreamingResponse(iter([_sse("error", {"message": LIMIT_MESSAGE})]), media_type="text/event-stream")
     out, user = _prepare(conn, q, _history(b))
 
     def gen():
@@ -223,11 +233,11 @@ def ask_stream(b: dict = Body(...), conn=Depends(_db)):
             yield _sse("done", {"ai": None})
             return
         try:
-            with write_conn() as c2:                      # 응답을 보내는 동안 쓸 연결 (요청용 연결은 이미 반납됨)
-                for kind, val in G.generate_stream(c2, "ai-search", ASK_SYSTEM, user, ref_type="ask"):
-                    yield _sse("delta", {"t": val}) if kind == "delta" else _sse("done", {"ai": val})
-        except AIError as e:
-            yield _sse("error", {"message": str(e)[:300]})
+            for kind, val in G.generate_stream(conn, "ai-search", ASK_SYSTEM, user, ref_type="ask"):
+                yield _sse("delta", {"t": val}) if kind == "delta" else _sse("done", {"ai": val})
+        except Exception as e:  # noqa: BLE001
+            log.warning("대화형 AI 답변 실패: %s", str(e)[:300])
+            yield _sse("error", {"message": FAIL_MESSAGE})
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})   # nginx 가 모아 보내지 않게

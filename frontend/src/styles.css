@@ -1012,6 +1012,11 @@ body { background: var(--bg); font-size: 14.5px; }
 .ftop .fgroup { border-bottom: 0; padding-top: 16px; padding-bottom: 16px; }
 .facets .ftop .ft { font-size: 16px; }
 .fyears select { flex: 1; min-width: 0; height: 30px; }
+.facets .fyears { gap: 8px; margin-top: 10px; padding-bottom: 4px; }
+.fyears select { transition: border-color .15s, background-color .15s; cursor: pointer; }
+.fyears select:hover, .fyears select:focus-visible { border-color: #7F97BF; }
+.fyears select.on { font-weight: 600; border-color: #9DB2D3; background-color: #F5F8FD; }
+.fyears > span { color: #6b7480; }
 
 /* 12/16 필터 한 줄 유지: 여백 · 글자 조금 줄이고, 그래도 넘치면 말줄임(마우스 올리면 전체 이름) */
 .facets .fgroup { padding-left: 14px; padding-right: 12px; }

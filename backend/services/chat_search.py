@@ -13,7 +13,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from backend.core.db import read_conn, write_conn
+from backend.core.db import Borrow, write_conn
 from backend.services import ai_gateway as G
 from backend.services import metadata as M
 from backend.services import search as SR
@@ -102,10 +102,7 @@ _dv = {"v": None, "at": 0}
 def data_ver(conn):
     """데이터 판 — 검색 문서 건수 · 임베딩 건수 · 마지막 갱신 · 내용 요약값 (1분 동안 재사용)"""
     if _dv["v"] is None or time.time() - _dv["at"] > 60:
-        r = conn.execute("""SELECT count(*) n, count(embd_vctr) e, to_char(max(updt_dt), 'YYMMDDHH24MI') t,
-                                   md5(string_agg(pvsn_cd || ':' || coalesce(ttl, '') || ':' || coalesce(length(expln_cn), 0) || ':' || coalesce(embd_mdl_nm, ''),
-                                                  ',' ORDER BY pvsn_sn)) h FROM hdp.srch_doc""").fetchone()
-        _dv.update(v=f"{r['n']}:{r['e']}:{r['t'] or '-'}:{(r['h'] or '')[:10]}"[:40], at=time.time())
+        _dv.update(v=SR.data_version(conn), at=time.time())
     return _dv["v"]
 
 
@@ -230,26 +227,13 @@ def _cards(conn):
     return {r["offering_cd"]: r for r in rows}
 
 
-_vec = {"key": None, "rows": None}
-
-
-def _doc_vectors(conn, model_id):
-    """검색 문서 벡터 — 자료 판이 같으면 프로세스 안에 두고 다시 씀 (매번 355 × 차원 수를 DB 에서 읽으면 1초 남짓 걸림)"""
-    key = (model_id, data_ver(conn))
-    if _vec["key"] != key:
-        _vec.update(key=key, rows={r["cd"]: r["v"] for r in conn.execute(
-            "SELECT pvsn_cd cd, embd_vctr v FROM hdp.srch_doc WHERE embd_mdl_nm=%s", (model_id,))})
-    return _vec["rows"]
-
-
 def _span(r):
     """같은 데이터 여러 판 가운데 고를 때: 최근까지 · 더 오래 모은 것 (끝 연도 → 시작 연도가 이른 것)"""
     return ((r["temporal_end"] or 0), -(r["temporal_start"] or 9999))
 
 
 def _kw_one(text):
-    with read_conn() as c:
-        return [(h["offering_cd"], float(h["score"] or 0)) for h in c.execute("SELECT offering_cd, score FROM hdp.search_full(%s)", (text,))]
+    return [(h["offering_cd"], float(h["score"] or 0)) for h in Borrow("read").execute("SELECT offering_cd, score FROM hdp.search_full(%s)", (text,))]
 
 
 def _period_ok(r, cond):
@@ -286,7 +270,7 @@ def candidates(conn, it, q):
         try:
             min_sim, floor, weight, _max_extra = SR._embed_params(conn)
             qv, model_id = SR._query_vec(conn, sem_text)      # 짧은 말 하나('상기도')만 임베딩하면 유사도가 낮게 나와 같은 뜻 말 · 넓힌 말을 붙임 (12/9)
-            for cd, v in _doc_vectors(conn, model_id).items():
+            for cd, v in SR.doc_vectors(conn, model_id).items():
                 sem[cd] = round(G.cosine(qv, v), 3)
         except Exception as e:  # noqa: BLE001 - 의미검색 실패 시 키워드만
             min_sim, floor, weight = 9, 0, 0
@@ -345,9 +329,6 @@ def grade(conn, q, it, cands, ep=None):
     """반환: {제공 코드: 점수} | None(실패)"""
     if not cands:
         return {}
-    if conn is None:                                     # 다른 스레드에서 부를 때 (등급 여러 번 동시에)
-        with write_conn() as c:
-            return grade(c, q, it, cands, ep)
     mid, _model = task_model(conn, "chat-rerank")
     c = it["conditions"]
     lines = [f"[질문] {q}"]
@@ -362,7 +343,8 @@ def grade(conn, q, it, cands, ep=None):
             j = _gen_ep(conn, ep, RRNK_SYSTEM, "\n".join(lines))
         else:
             j, _meta = G.generate(conn, mid, RRNK_SYSTEM, "\n".join(lines), want_json=True, ref_type="chat_rerank")
-    except (G.AIError, ValueError, Exception):  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        log.warning("근거 후보 순위 매기기 실패 — 규칙 순서로: %s", str(e)[:200])
         return None
     if not isinstance(j, dict):
         return None
@@ -380,7 +362,7 @@ def grade_n(q, it, cands, n=N_GRADE):
     """등급을 n번 동시에 매겨 후보마다 높은 쪽 — 하나가 실패하면 나머지로, 모두 실패하면 None"""
     if not cands:
         return {}
-    gs = [g for g in (f.result() for f in [POOL.submit(grade, None, q, it, cands) for _ in range(n)]) if g is not None]
+    gs = [g for g in (f.result() for f in [POOL.submit(grade, Borrow("write"), q, it, cands) for _ in range(n)]) if g is not None]
     if not gs:
         return None
     return {cd: max(g.get(cd, 0) for g in gs) for cd in gs[0]}
@@ -416,7 +398,7 @@ def evaluate(conn, q, n_grade=2, interp_ep=None, grade_ep=None):
     cands, ctr = candidates(conn, it, q)
     t_cand = time.time() - t
     t = time.time()
-    futs = [POOL.submit(grade, None, q, it, cands, grade_ep) for _ in range(n_grade)]
+    futs = [POOL.submit(grade, Borrow("write"), q, it, cands, grade_ep) for _ in range(n_grade)]
     gs = [f.result() for f in futs]
     t_grd = time.time() - t
     gs = [g for g in gs if g is not None]

@@ -11,6 +11,7 @@
 형식은 확정 후 '추가만 허용' (설명서 5쪽). 명세: docs/API_v1_명세.md
 오류: HTTP 상태 코드 + {"detail": "사용자에게 보여 줄 문장"}
 """
+import logging
 import re
 import time
 
@@ -24,6 +25,9 @@ from backend.services import related as RL
 from backend.core import config
 from backend.core.db import read_db, write_conn
 from backend.api.detail_extra import _event, _split
+from backend.services.chat_search import has_pii
+
+log = logging.getLogger("hdp.api")
 
 router = APIRouter(prefix="/api/web", tags=["웹 화면용 검색 API"])   # 12/3: /api/v1 은 API 정의서(KHIS_META-SD-22) 모양으로 따로 — backend/api/spec_v1.py
 
@@ -106,9 +110,14 @@ def search(q: str = "", category: str = "", topic: str = "", org: str = "", chan
     sort = {"recent": "latest"}.get(sort, sort)
     if sort not in SORTS:
         raise HTTPException(422, "정렬은 relevance · views · latest 중 하나입니다")
+    if year_from and year_to and year_from > year_to:      # 화면에서는 고를 수 없음 — 주소로 직접 부른 경우 (공식 API 는 400.02)
+        raise HTTPException(422, "수집 기간의 시작 연도가 종료 연도보다 늦습니다")
     if q:
-        with write_conn() as w:            # 조회는 대기 DB, 이용 기록만 주 DB (A4 설명서 4쪽)
-            _event(w, "SEARCH", None, q[:500])
+        try:
+            with write_conn() as w:        # 조회는 대기 DB, 이용 기록만 주 DB (A4 설명서 4쪽)
+                _event(w, "SEARCH", None, None if has_pii(q) else q[:500])   # 주민번호 · 전화번호 · 메일로 보이면 검색어는 남기지 않음
+        except Exception as e:  # noqa: BLE001 - 기록 실패가 검색을 막지 않게
+            log.warning("검색 기록 실패: %s", str(e)[:120])
     r = SR.search(conn, q, _split(category), _split(topic), _split(org), year_from, year_to, _split(apply_type), sort,
                  limit=100000, channel=_split(channel), similar=True,
                  health_category=_split(health_category), health_theme=_split(health_theme))
@@ -271,9 +280,12 @@ def detail(dataset_id: int, offering_id: int | None = None, version_id: int | No
         raise HTTPException(404, "데이터셋을 찾을 수 없습니다")
     o = v.get("offering") or {}
     if o and not version_id:
-        with write_conn() as w:            # 조회수·이용 기록만 주 DB
-            _event(w, "VIEW", o["offering_cd"])
-            w.execute("UPDATE hdp.srch_doc SET inq_cnt = inq_cnt + 1 WHERE pvsn_sn=%s", (v["offering_id"],))
+        try:
+            with write_conn() as w:        # 조회수·이용 기록만 주 DB
+                _event(w, "VIEW", o["offering_cd"])
+                w.execute("UPDATE hdp.srch_doc SET inq_cnt = inq_cnt + 1 WHERE pvsn_sn=%s", (v["offering_id"],))
+        except Exception as e:  # noqa: BLE001 - 기록 실패가 상세 조회를 막지 않게
+            log.warning("조회 기록 실패: %s", str(e)[:120])
     card = conn.execute(SR.CARD_SQL + " AND s.pvsn_sn=%s", (v["offering_id"],)).fetchone() if v.get("offering_id") else None
     if card:
         card["access_type"] = M.ACCESS_KO.get(card.pop("access_type_cd"), "링크연결")

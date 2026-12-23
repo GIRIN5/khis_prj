@@ -1,4 +1,5 @@
 """논문(PubMed) API + 대화형 AI 검색 (SFR-004 · SFR-011)"""
+import logging
 import re
 
 import psycopg
@@ -22,7 +23,8 @@ def _db():
 
 
 def _ai_fail(e):
-    raise HTTPException(503, {"message": str(e), "attempts": getattr(e, "attempts", [])})
+    logging.getLogger("hdp.ai").warning("AI 호출 실패: %s", str(e)[:300])      # 원인은 로그에만
+    raise HTTPException(503, {"message": "지금은 AI 기능을 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."})
 
 
 @router.get("/papers")

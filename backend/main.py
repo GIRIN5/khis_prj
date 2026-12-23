@@ -7,6 +7,7 @@ API 문서(개발만): http://127.0.0.1:8100/docs
 1차 오픈(P1) API  : backend/api/  — v1.py(API 5종) · ask.py(대화형 AI) · detail_extra.py(상세 화면 부가)
 2·3차 API(꺼 둠)  : prototype/backend/ — 기능 스위치(FEATURES)가 꺼져 있으면 503 '준비 중' (backend/core/ops.py)
 """
+import logging
 from datetime import datetime
 from pathlib import Path
 
@@ -40,7 +41,8 @@ if not (FRONT_DIST / "index.html").exists() and not config.IS_PROD:
 @app.exception_handler(psycopg.errors.UndefinedColumn)
 def missing_table(request: Request, exc):
     hint = "DB 구조가 최신이 아닙니다. python -m batch.db_migrate up 을 실행한 뒤 서버를 다시 켜세요."
-    return JSONResponse(status_code=503, content={"detail": hint, "db_error": str(exc).splitlines()[0]})
+    logging.getLogger("hdp.error").error("DB 구조 오류: %s", str(exc).splitlines()[0])
+    return JSONResponse(status_code=503, content={"detail": "일시적인 오류가 발생했습니다" if config.IS_PROD else hint})
 
 
 # ---------------------------------------------------------------- 1차 오픈(P1)

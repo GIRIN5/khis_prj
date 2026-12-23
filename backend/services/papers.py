@@ -11,12 +11,15 @@ import logging
 import re
 from datetime import date
 
+from backend.core import config
+from backend.core.guard import Breaker
 from backend.services.ai_gateway import AIError, generate
 
 log = logging.getLogger("hdp.papers")
 
 YEARS = int(os.getenv("PAPER_YEARS", "5"))
 _TR_CACHE = {}
+_AI = Breaker()          # 번역 AI 가 연달아 실패하면 1분 동안 부르지 않음 (한국어로만 찾음)
 
 
 def has_pmd(conn):
@@ -34,17 +37,24 @@ def english_terms(conn, q):
         return q, "원문"
     if q in _TR_CACHE:
         return _TR_CACHE[q], "AI 번역(캐시)"
+    if _AI.is_open():
+        return q, "원문 (AI 번역 실패)"
     try:
         r, _ = generate(conn, "query-assist",
                         "보건의료 문헌 검색 보조. 한국어 검색어를 PubMed 검색용 영어 검색어로 바꾼다. JSON만 출력.",
                         f'검색어: "{q}"\n규칙: 의학 용어는 표준 영어(MeSH 용어 우선)로, 2~6개 단어, 동의어는 OR 로 묶어도 됨, '
-                        f'설명 금지.\n출력: {{"query": "..."}}', want_json=True, ref_type="paper_query")
+                        f'설명 금지.\n출력: {{"query": "..."}}', want_json=True, ref_type="paper_query",
+                        params={"timeout_s": config.SEARCH_AI_TIMEOUT, "deadline_s": config.SEARCH_AI_TIMEOUT})
+        _AI.ok()
         t = str(r.get("query") or "").strip()
         if t:
+            if len(_TR_CACHE) > 5000:
+                _TR_CACHE.clear()
             _TR_CACHE[q] = t
             return t, "AI 번역"
-    except (AIError, AttributeError):
-        pass
+    except (AIError, AttributeError) as e:
+        _AI.fail()
+        log.warning("논문 검색어 영어 번역 실패 — 원래 검색어로 찾음: %s", str(e)[:200])
     return q, "원문 (AI 번역 실패)"
 
 

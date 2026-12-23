@@ -6,7 +6,10 @@
 """
 import logging
 import re
+import time
 
+from backend.core import config
+from backend.core.guard import Breaker
 from backend.services.metadata import ACCESS_CD, ACCESS_KO, TOPICS  # noqa: F401
 
 
@@ -26,7 +29,6 @@ def embed_doc_text(r):
 def embed_search_index(conn, only_missing=True, wait_on_limit=True):
     """검색 문서 임베딩 (관리자 '검색 색인 갱신' 버튼). 버전이 그대로인 문서는 갱신해도 임베딩 유지. 실패 시 AIError
     무료 등급 분당 한도(429)에 걸리면 기다렸다 이어서 (받은 것은 바로 저장)"""
-    import time
     from backend.services.ai_gateway import AIUnavailable, embed
     rows = conn.execute(f"""SELECT pvsn_sn offering_id, ttl title, inst_nm org_nm, tpc_list themes, kywd_list keywords, clct_prd_cn period_txt, expln_cn description_txt
                             FROM hdp.srch_doc {"WHERE embd_vctr IS NULL" if only_missing else ""} ORDER BY pvsn_sn""").fetchall()
@@ -49,12 +51,31 @@ def embed_search_index(conn, only_missing=True, wait_on_limit=True):
 
 log = logging.getLogger("hdp.search")
 _QVEC = {}    # 검색어 벡터 재사용 (같은 검색어를 다시 찾으면 임베딩 호출 안 함 — 무료 한도 절약)
+_AI = Breaker()       # 임베딩이 연달아 실패하면 1분 동안 부르지 않음 (검색 결과는 그대로, 유사한 데이터셋만 빠짐)
+_VEC = {"key": None, "at": 0.0, "rows": None}
+
+
+def data_version(conn):
+    """데이터 판 — 검색 문서 건수 · 임베딩 건수 · 마지막 갱신 · 내용 요약값"""
+    r = conn.execute("""SELECT count(*) n, count(embd_vctr) e, to_char(max(updt_dt), 'YYMMDDHH24MI') t,
+                               md5(string_agg(pvsn_cd || ':' || coalesce(ttl, '') || ':' || coalesce(length(expln_cn), 0) || ':' || coalesce(embd_mdl_nm, ''),
+                                              ',' ORDER BY pvsn_sn)) h FROM hdp.srch_doc""").fetchone()
+    return f"{r['n']}:{r['e']}:{r['t'] or '-'}:{(r['h'] or '')[:10]}"[:40]
+
+
+def doc_vectors(conn, model_id):
+    """검색 문서 벡터 {제공 코드: 벡터} — 자료 판이 같으면 프로세스 안에 두고 다시 씀 (10분마다는 새로 읽음)"""
+    key = (model_id, data_version(conn))
+    if _VEC["key"] != key or time.time() - _VEC["at"] > 600:
+        _VEC.update(rows={r["cd"]: r["v"] for r in conn.execute(
+            "SELECT pvsn_cd cd, embd_vctr v FROM hdp.srch_doc WHERE embd_mdl_nm=%s AND embd_vctr IS NOT NULL", (model_id,))}, key=key, at=time.time())
+    return _VEC["rows"]
 
 
 def _query_vec(conn, text):
     """검색어 → 벡터 (같은 검색어는 다시 부르지 않음). 검색 문서를 만든 모델과 다르면(예비 모델로 넘어감) 쓰지 않음 → RuntimeError
     반환: (벡터, 모델) — 대화형 AI 검색의 의미검색 · 결과가 적을 때 '유사한 데이터셋/논문'이 같이 씀 (12/8)"""
-    from backend.services.ai_gateway import embed, embed_endpoint
+    from backend.services.ai_gateway import AIError, embed, embed_endpoint
     doc_model = conn.execute("SELECT embd_mdl_nm m FROM hdp.srch_doc WHERE embd_vctr IS NOT NULL LIMIT 1").fetchone()
     if not doc_model:
         raise RuntimeError("검색 문서 임베딩 없음")
@@ -63,7 +84,14 @@ def _query_vec(conn, text):
     if ck in _QVEC:
         qv, model_id = _QVEC[ck]
     else:
-        qv, model_id = embed(conn, [sq], kind="query", ref_type="meta_search")
+        if _AI.is_open():
+            raise RuntimeError("임베딩 잠시 중지 (연속 실패)")
+        try:
+            qv, model_id = embed(conn, [sq], kind="query", ref_type="meta_search", timeout_s=config.SEARCH_AI_TIMEOUT)
+        except AIError:
+            _AI.fail()
+            raise
+        _AI.ok()
         if len(_QVEC) > 2000:
             _QVEC.clear()
         _QVEC[ck] = (qv, model_id)
@@ -199,11 +227,10 @@ def search(conn, q="", category=None, topic=None, org=None, year_from=None, year
                 from backend.services.ai_gateway import cosine
                 min_sim, floor, weight, max_extra = _embed_params(conn)
                 qv, model_id = _query_vec(conn, sem_q or q)
-                emb = {r["offering_id"]: r["embedding"] for r in conn.execute(
-                    "SELECT pvsn_sn offering_id, embd_vctr embedding FROM hdp.srch_doc WHERE embd_mdl_nm=%s", (model_id,))}
+                emb = doc_vectors(conn, model_id)
                 extra = []
                 for r in rows:
-                    sim = cosine(qv, emb[r["offering_id"]]) if r["offering_id"] in emb else 0
+                    sim = cosine(qv, emb[r["offering_cd"]]) if r["offering_cd"] in emb else 0
                     r["sim"] = round(sim, 3)
                     if sim >= min_sim and r not in found:       # 키워드에 안 걸린 것 중 충분히 가까운 것만 더함
                         extra.append(r)
@@ -285,16 +312,15 @@ def _similar(conn, q, cards, exclude, keep):
         from backend.services.ai_gateway import cosine
         min_sim = similar_min_sim(conn)
         qv, model_id = _query_vec(conn, q)
-        emb = {r["offering_id"]: r["embedding"] for r in conn.execute(
-            "SELECT pvsn_sn offering_id, embd_vctr embedding FROM hdp.srch_doc WHERE embd_mdl_nm=%s", (model_id,))}
+        emb = doc_vectors(conn, model_id)
     except Exception as e:  # noqa: BLE001 - 의미검색 실패 시 영역만 숨김
         log.warning("유사한 데이터셋 생략: %s", str(e)[:120])
         return []
     out = []
     for r in cards:
-        if r["offering_id"] in exclude or r["offering_id"] not in emb or not keep(r):
+        if r["offering_id"] in exclude or r["offering_cd"] not in emb or not keep(r):
             continue
-        sim = cosine(qv, emb[r["offering_id"]])
+        sim = cosine(qv, emb[r["offering_cd"]])
         if sim >= min_sim:
             out.append({**r, "sim": round(sim, 3), "score": r.get("score", 0)})
     out.sort(key=lambda x: -x["sim"])

@@ -22,7 +22,7 @@ export default function AiAssistant() {
       meta: (r) => { upd((x) => ({ ...x, r })); scroll(); },
       delta: (d) => { upd((x) => ({ ...x, text: x.text + d })); scroll(); },
       done: () => { upd((x) => ({ ...x, live: false })); setBusy(false); scroll(); },
-      error: (e) => { upd((x) => ({ ...x, live: false, text: x.text || (x.r ? "AI 연결에 실패해 목록만 보여 드립니다." : e) })); setBusy(false); scroll(); },
+      error: (e) => { upd((x) => ({ ...x, live: false, text: x.text || (x.r ? "지금은 AI 답변을 만들 수 없어, 관련 데이터셋을 먼저 보여 드립니다." : e) })); setBusy(false); scroll(); },
     });
   };
   return (

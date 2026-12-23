@@ -1,6 +1,11 @@
 // 백엔드 API 호출 + 공통 포맷 함수
 import { toast } from "./components/ui";
 
+// 이용자에게 보일 문구 — 원인(서버 · 모델 · 키)은 서버 로그에만 남김 (12/23)
+const MSG_NET = "서비스에 연결하지 못했습니다.\n인터넷 연결을 확인하고 잠시 후 다시 시도해 주세요.";
+const MSG_ERR = "일시적인 문제로 처리하지 못했습니다.\n잠시 후 다시 시도해 주세요.";
+const MSG_AI = "지금은 AI 기능을 사용할 수 없습니다.\n잠시 후 다시 시도해 주세요.";
+
 export class ApiError extends Error {
   constructor(status, detail) {
     super(typeof detail === "string" ? detail : detail?.message || JSON.stringify(detail));
@@ -19,7 +24,7 @@ export async function api(path, { method = "GET", body, quiet = false } = {}) {
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch (e) {
-    if (!quiet) toast("백엔드에 연결할 수 없습니다. run_portal.bat 이 켜져 있는지 확인하세요.", "error");
+    if (!quiet) toast(MSG_NET, "error");
     throw e;
   }
   if (!r.ok) {
@@ -36,8 +41,10 @@ export async function api(path, { method = "GET", body, quiet = false } = {}) {
 export function errText(e) {
   const d = e?.detail;
   if (d?.problems) return `${d.message}\n· ${d.problems.join("\n· ")}`;
-  if (e?.status === 503 && d?.attempts) return `AI 연결 실패 - 주력·예비 AI가 모두 응답하지 않았습니다.\n${d.attempts.map((a) => `· ${a.endpoint_id}: ${a.error}`).join("\n")}`;
-  return d?.message || (typeof d === "string" ? d : e?.message) || "요청 실패";
+  if (e?.status === 503 && d?.attempts) return MSG_AI;
+  if (!(e instanceof ApiError)) return MSG_NET;
+  if (e.status >= 500 && e.status !== 503) return MSG_ERR;      // 503 은 "준비 중인 기능입니다"처럼 서버가 이용자용으로 쓴 문장
+  return d?.message || (typeof d === "string" && /[가-힣]/.test(d) ? d : MSG_ERR);
 }
 
 export const fmt = (n) => (n === null || n === undefined ? "<10" : Number(n).toLocaleString());
@@ -56,7 +63,7 @@ export function askStream(q, on, history = []) {
     let r;
     try {
       r = await fetch("/api/v2/ask/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ q, history }), signal: ctl.signal });
-    } catch (e) { if (e.name !== "AbortError") on.error?.("백엔드에 연결할 수 없습니다."); return; }
+    } catch (e) { if (e.name !== "AbortError") on.error?.(MSG_NET); return; }
     if (!r.ok) { let d; try { d = (await r.json()).detail; } catch { d = r.statusText; } on.error?.(errText(new ApiError(r.status, d))); return; }
     const rd = r.body.getReader(), dec = new TextDecoder();
     let buf = "";

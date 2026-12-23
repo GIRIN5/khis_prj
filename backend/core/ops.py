@@ -62,6 +62,7 @@ def setup_logging():
     root = logging.getLogger()
     root.handlers[:] = [h]
     root.setLevel(logging.INFO)
+    logging.getLogger("httpx").setLevel(logging.WARNING)      # 바깥 호출 주소를 한 줄씩 남기지 않음
 
 
 log = logging.getLogger("hdp.access")
@@ -76,7 +77,9 @@ def install(app: FastAPI):
         rid = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
         t0 = time.perf_counter()
         f = feature_of(request.url.path, request.method)
-        if f and not config.feature_on(f):
+        if b"%00" in request.scope.get("query_string", b"") or "\x00" in request.url.path:   # 빈 문자는 DB 오류(500)가 되기 전에
+            resp = JSONResponse(status_code=400, content={"detail": "사용할 수 없는 문자가 들어 있습니다"})
+        elif f and not config.feature_on(f):
             resp = JSONResponse(status_code=503, content={"detail": "준비 중인 기능입니다", "feature": f})
         else:
             try:

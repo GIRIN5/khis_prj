@@ -1,4 +1,5 @@
 """연구자 영역 API: 연구 설계(SFR-013) · 활용 신청 · 연구계획서(SFR-008) · 심의신청서(SFR-013)."""
+import logging
 import re
 
 from fastapi import APIRouter, Body, Depends, HTTPException
@@ -25,7 +26,8 @@ def _app():
 
 
 def _ai_fail(e: AIError):
-    raise HTTPException(503, {"message": str(e), "attempts": getattr(e, "attempts", [])})
+    logging.getLogger("hdp.ai").warning("AI 호출 실패: %s", str(e)[:300])      # 원인은 로그에만
+    raise HTTPException(503, {"message": "지금은 AI 기능을 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."})
 
 
 # ================================================================ 연구 설계 (SFR-013)

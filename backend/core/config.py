@@ -91,6 +91,9 @@ def portal_read_dsn() -> str:
 NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY", "").strip()                      # build.nvidia.com (주력)
 GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY", "") or os.getenv("LLM_API_KEY", "")).strip()  # Google AI Studio (예비)
 AI_TIMEOUT = float(os.getenv("AI_TIMEOUT", "120"))                             # 호출 1건 최대 대기(초)
+SEARCH_AI_TIMEOUT = float(os.getenv("SEARCH_AI_TIMEOUT", "6"))                 # 검색 화면이 기다리는 AI(검색어 임베딩 · 영어 번역) 최대 대기(초)
+CHAT_LIMIT_MIN = int(os.getenv("CHAT_LIMIT_MIN", "30"))                       # 대화형 AI 횟수 제한 — 접속 주소(IP)별 1분, 0 = 제한 없음
+CHAT_LIMIT_DAY = int(os.getenv("CHAT_LIMIT_DAY", "1000"))                     #   〃 하루
 
 # ===== 검색 문서 야간 배치 (DB 설계 v0.2 · 안전 갱신) =====
 # 매일 이 시각(HH:MM, 서버 시간)에 검색 문서를 전체 다시 만들고 검색 시험을 돌린다. 시험이 막으면 반영하지 않고 '처리할 일'에 보류로 뜸.

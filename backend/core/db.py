@@ -1,10 +1,13 @@
 """DB 연결 (11/24 운영 구조) — 커넥션 풀 + 주 DB(쓰기)/대기 DB(읽기) 분리
 
-  write_db / read_db : FastAPI Depends 용 (요청마다 풀에서 빌려 쓰고 돌려줌, autocommit)
+  write_db           : FastAPI Depends 용 (요청마다 풀에서 빌려 쓰고 돌려줌, autocommit)
+  read_db            : FastAPI Depends 용 — SQL 을 실행하는 순간에만 풀에서 빌림(Borrow, 12/23)
   write_conn()       : with 문 (읽기 화면에서 이용 기록·조회수만 주 DB에 쓸 때)
 psycopg_pool 이 없으면 요청마다 새로 연결(개발 PC 호환)
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+
+import logging
 
 import psycopg
 from psycopg.rows import dict_row
@@ -17,6 +20,7 @@ except ImportError:  # pragma: no cover - 개발 PC에 아직 설치 안 됐을 
     ConnectionPool = None
 
 _POOLS = {}
+log = logging.getLogger("hdp.db")
 
 
 def _configure(conn):
@@ -46,14 +50,45 @@ def _conn(kind):
         yield c
 
 
+class _Rows:
+    """실행 결과 — 연결을 이미 돌려준 뒤에도 읽을 수 있게 담아 둠"""
+
+    def __init__(self, cur):
+        self.rowcount = cur.rowcount
+        self._it = iter(cur.fetchall() if cur.description else [])
+
+    def __iter__(self):
+        return self._it
+
+    def fetchone(self):
+        return next(self._it, None)
+
+    def fetchall(self):
+        return list(self._it)
+
+
+class Borrow:
+    """SQL 을 실행하는 순간에만 풀에서 연결을 빌림 (12/23)
+    AI 답변을 기다리는 동안 연결을 잡고 있으면 몇 명만 동시에 써도 풀이 바닥남. 문장마다 바로 확정되므로 여러 문장을 묶는 작업에는 쓰지 않음"""
+
+    def __init__(self, kind: str):
+        self.kind = kind
+
+    def execute(self, sql, params=None):
+        with _conn(self.kind) as c:
+            return _Rows(c.execute(sql, params))
+
+    def transaction(self):
+        return nullcontext()
+
+
 def write_db():
     with _conn("write") as c:
         yield c
 
 
 def read_db():
-    with _conn("read") as c:
-        yield c
+    yield Borrow("read")
 
 
 write_conn = lambda: _conn("write")   # noqa: E731
@@ -69,7 +104,8 @@ def ping():
                 c.execute("SELECT 1")
             out[kind] = "ok"
         except Exception as e:  # noqa: BLE001
-            out[kind] = f"error: {str(e)[:120]}"
+            log.warning("DB 점검 실패 (%s): %s", kind, str(e)[:200])     # 접속 정보가 든 원문은 로그에만
+            out[kind] = "error"
     return out
 
 
