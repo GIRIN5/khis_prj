@@ -168,12 +168,12 @@ function InfoGroups({ d }) {
     </div>))}
     </>}
     {total > 0 && std && <div className="std-all">
-      <div className="muted small" style={{ margin: "0 0 12px" }}>국가 보건의료 메타데이터 표준(HealthDCAT-KR) 항목 중 값이 있는 항목입니다.</div>
+      <div className="muted small" style={{ margin: "0 0 12px" }}>국가 보건의료 메타데이터 표준(HealthDCAT-KR) 항목입니다.</div>
       {d.standard.map((g) => (
         <div key={g.group} className="mb"><h4 className="ig-title"><Icon n={GROUP_ICON[g.group] || "list"} />{g.group}</h4>
           <table className="info-tbl"><tbody>{g.items.map((i, k) => (
             <tr key={k}><th>{i.label}</th><td>{i.values.length ? i.values.map((v, j) => <div key={j} className="v" style={{ whiteSpace: "pre-wrap" }}>{isUrl(v) ? <a href={v} target="_blank" rel="noreferrer">{v}</a> : v}</div>)
-              : null}</td></tr>))}
+              : "-"}</td></tr>))}
           </tbody></table></div>))}
     </div>}
   </>;
