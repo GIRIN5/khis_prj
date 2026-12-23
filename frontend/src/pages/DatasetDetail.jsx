@@ -24,10 +24,12 @@ export default function DatasetDetail({ route }) {
     if (vid) p.set("version_id", vid);
     if (oid) p.set("offering_id", oid);
     setD(null);
-    api(`/api/web/datasets/${id}?${p}`).then((x) => { setD(x); setPapers(x.papers?.items || []); setPPage(1); }).catch(() => setD({ error: true }));
+    api(`/api/web/datasets/${id}?${p}`, { quiet: true }).then((x) => { setD(x); setPapers(x.papers?.items || []); setPPage(1); }).catch((e) => setD({ error: e.status === 404 || e.status === 422 ? "none" : "fail" }));   // 없는 번호와 일시 오류를 구분 (12/23)
   }, [id, vid, oid]);
   if (!d) return <div className="content"><Empty><Spinner /> 불러오는 중…</Empty></div>;
-  if (d.error) return <div className="content"><Empty title="데이터셋을 찾을 수 없습니다" /></div>;
+  if (d.error) return <div className="content"><Empty title={d.error === "none" ? "데이터셋을 찾을 수 없습니다" : "데이터셋을 불러오지 못했습니다"}>
+    {d.error === "none" ? "주소가 잘못되었거나 더 이상 제공하지 않는 데이터셋입니다." : "일시적인 문제일 수 있습니다. 잠시 후 다시 시도해 주세요."}
+    <div className="row center mt"><Btn size="sm" kind="navy" icon="search" onClick={() => go("/search?tab=dataset")}>검색으로 돌아가기</Btn></div></Empty></div>;
   const ac = d.access || {};
   const tables = d.structure?.tables || [];
   const title = d.title;

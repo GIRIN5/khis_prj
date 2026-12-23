@@ -15,6 +15,7 @@ import { SoonPage } from "../components/Soon";
 const SORTS = [["relevance", "정확도순"], ["views", "조회수순"], ["latest", "최신순"]];
 const ACCESS_KO = { 포털신청: "이 포털에서 신청", 링크연결: "제공기관에서 신청" };
 
+const MAX_Q = 100;   // 검색어 최대 글자 수 — 공식 API(q 1~100자)와 같게 (12/23)
 const YEARS = Array.from({ length: new Date().getFullYear() - 1979 }, (_, i) => String(new Date().getFullYear() - i));   // 12/16 수집 기간 선택 (자료 범위 1986~)
 
 export default function Search({ route }) {
@@ -22,15 +23,17 @@ export default function Search({ route }) {
   const [q, setQ] = useState(route.query.q || "");
   const [t, setT] = useState(tab);
   useEffect(() => { setQ(route.query.q || ""); setT(tab); }, [route.query.q, tab]);
+  const tooLong = (tab === "dataset" || tab === "research") && (route.query.q || "").trim().replace(/\s+/g, " ").length > MAX_Q;
   if (!on(TAB_FEATURE[tab])) return <SoonPage title={{ ai: "대화형 AI 검색", element: "항목 검색", research: "연구정보", cohort: "코호트" }[tab]} />;
   return (
     <>
       <div className="sbar"><div className="sbar-in" style={{ display: "block" }}><SearchBox tab={t} setTab={(k) => { setT(k); if (k !== "cohort") go(`/search?tab=${k}&q=${encodeURIComponent(q)}`); else go("/cohort"); }} q={q} setQ={setQ} big={false} /></div></div>
       <div className="content">
         <div className="crumbs"><a onClick={() => go("/home")}>홈</a> › 검색 결과</div>
-        {tab === "dataset" && <DatasetResults key={JSON.stringify(route.query)} q={route.query.q || ""} query={route.query} />}
+        {tooLong && <Empty title={`검색어는 ${MAX_Q}자까지 입력할 수 있습니다`}>검색어를 줄여서 다시 검색해 주세요.</Empty>}
+        {!tooLong && tab === "dataset" && <DatasetResults key={JSON.stringify(route.query)} q={route.query.q || ""} query={route.query} />}
         {tab === "element" && <ElementResults q={route.query.q || ""} />}
-        {tab === "research" && <ResearchResults q={route.query.q || ""} />}
+        {!tooLong && tab === "research" && <ResearchResults q={route.query.q || ""} />}
         {tab === "ai" && <AiResults q={route.query.q || ""} />}
       </div>
     </>

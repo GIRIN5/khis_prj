@@ -321,7 +321,7 @@ def detail(dataset_id: int, offering_id: int | None = None, version_id: int | No
                                       "code_link_method": e["code_link_method"], "provided": e["provide_yn"] == "제공"}
                                      for e in t.get("elements") or []]} for t in v.get("tables") or []],
         },
-        "update_cycle": _meta_val(groups, "HDP_UPDATE_CYCLE"),
+        "update_cycle": _meta_val(groups, "DS_ACCRUALPERIODICITY") or _meta_val(groups, "HDP_UPDATE_CYCLE"),   # 12/23: 표기를 맞춘 갱신 주기(연 1회)를 먼저
         "info": _info(groups, {"apply_channel": o.get("apply_channel_nm"), "apply_guide": o.get("apply_txt"), "persons": (card or {}).get("persons"),
                                "kcd": {r["cd"]: r["nm"] for r in conn.execute("""SELECT c.cd, coalesce(c.indct_nm, c.cd_nm) nm FROM hdp.com_cd c
                                         JOIN hdp.com_cd_group g USING (cd_group_sn) WHERE g.cd_group_cd = 'KCD_CHAPTER'""").fetchall()}}),
