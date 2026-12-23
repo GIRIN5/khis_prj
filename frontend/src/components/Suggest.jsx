@@ -1,4 +1,5 @@
 // 검색어 자동완성 입력창 — API-04 /api/web/search/suggest (1차 오픈 설명서 5쪽, 11/24)
+// 12/23: 건수 표시 뺌 · 검색을 실행하면(엔터 · 돋보기) 추천 창을 닫음 — 늦게 도착한 추천 결과로 다시 열리지도 않음
 // 글자를 칠 때마다(0.15초 쉬면) 후보를 받아 아래에 보여 줌. ↑↓ 로 고르고 Enter, Esc 로 닫기. 고르면 onPick(글자)
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
@@ -10,6 +11,8 @@ export default function SuggestInput({ value, onChange, onPick, placeholder, ena
   const [open, setOpen] = useState(false);
   const [cur, setCur] = useState(-1);
   const seq = useRef(0);
+  const box = useRef(null);
+  const close = () => { seq.current++; setOpen(false); setItems([]); setCur(-1); };
   useEffect(() => {
     if (!enabled || !value.trim()) { setItems([]); return undefined; }
     const my = ++seq.current;
@@ -20,7 +23,12 @@ export default function SuggestInput({ value, onChange, onPick, placeholder, ena
     }, 150);
     return () => clearTimeout(t);
   }, [value, enabled]);
-  const pick = (it) => { setOpen(false); setItems([]); onChange(it.text); onPick?.(it.text); };
+  useEffect(() => {                                     // 이 입력창이 든 검색 폼이 제출되면 닫기
+    const f = box.current?.closest("form");
+    f?.addEventListener("submit", close);
+    return () => f?.removeEventListener("submit", close);
+  }, []);
+  const pick = (it) => { close(); onChange(it.text); onPick?.(it.text); };
   const key = (e) => {
     if (!open || !items.length) return;
     if (e.key === "ArrowDown") { e.preventDefault(); setCur((c) => (c + 1) % items.length); }
@@ -29,7 +37,7 @@ export default function SuggestInput({ value, onChange, onPick, placeholder, ena
     else if (e.key === "Escape") setOpen(false);
   };
   return (
-    <div className={`sugg ${className || ""}`}>
+    <div ref={box} className={`sugg ${className || ""}`}>
       <input value={value} placeholder={placeholder} autoComplete="off"
         onChange={(e) => { onChange(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)} onKeyDown={key} />
@@ -39,7 +47,6 @@ export default function SuggestInput({ value, onChange, onPick, placeholder, ena
             <li key={`${it.type}-${it.text}`} className={i === cur ? "on" : ""} onMouseDown={(e) => { e.preventDefault(); pick(it); }} onMouseEnter={() => setCur(i)}>
               <span className={`st ${TYPE_TONE[it.type] || ""}`}>{it.type}</span>
               <span className="tx">{it.text}{it.standard && <em> → {it.standard}</em>}</span>
-              <span className="ct">{it.count}</span>
             </li>))}
         </ul>
       )}

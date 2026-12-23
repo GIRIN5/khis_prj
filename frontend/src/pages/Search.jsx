@@ -42,7 +42,7 @@ export default function Search({ route }) {
 const LIST_KEYS = ["category", "health_theme", "health_category", "topic", "org", "apply_type"];
 const fromQuery = (query) => {
   const o = { yf: query.year_from || "", yt: query.year_to || "" };
-  LIST_KEYS.forEach((k) => { o[k] = query[k] ? String(query[k]).split(",").filter(Boolean) : []; });
+  LIST_KEYS.forEach((k) => { o[k] = query[k] ? String(query[k]).split(/,(?![^(]*\))/).filter(Boolean) : []; });
   return o;
 };
 const toHash = (q, f, sort) => {
@@ -102,16 +102,23 @@ function DatasetResults({ q, query }) {
   const tog = (k, v) => setF((x) => { const a = x[k] || []; return { ...x, [k]: a.includes(v) ? a.filter((y) => y !== v) : [...a, v] }; });
   // 값이 하나뿐이고 그게 전체 건수와 같으면(예: '제공기관에서 신청 355') 고를 의미가 없으므로 숨김 (11/30)
   const useless = (fk, k) => { const a = r?.facets?.[fk] || []; return a.length === 1 && a[0].count === r.total && !(f[k] || []).length; };
-  const [fopen, setFopen] = useState({});   // 12/16: 접어 두는 묶음의 펼침 상태 (12/18: 질병분류 · 기관 · 신청 방식 · 수집 기간)
-  const group = (k, title, label = (v) => v, fk = k, fold = false) => (r?.facets?.[fk]?.length && !useless(fk, k) ? (
-    <div className={`fgroup${fold ? " fold" : ""}`}>
-      {fold ? <button type="button" className="ft fold-h" aria-expanded={!!fopen[k]} onClick={() => setFopen((o) => ({ ...o, [k]: !o[k] }))}>
-          {title}<span className="fold-m">{fopen[k] ? "접기" : `${r.facets[fk].length}개 보기`}<i className={fopen[k] ? "up" : ""} /></span></button>
-        : <div className="ft">{title}</div>}
-      {r.facets[fk].filter(({ value: v }) => !fold || fopen[k] || (f[k] || []).includes(v)).map(({ value: v, count: n, code }) => (
+  const [fopen, setFopen] = useState({});   // 12/16: 묶음의 펼침 상태 — 누르기 전에는 fold=true 묶음만 접혀 있음 (12/23: 모든 묶음에 접기)
+  const isOpen = (k, fold) => fopen[k] ?? !fold;
+  // top: 앞에서부터 이만큼만 보이고 나머지는 '기타'로 묶음(누르면 펼침). 고른 값은 항상 보임 (12/23 제공 기관 9곳 + 기타)
+  const shown = (k, fk, fold, top) => r.facets[fk].filter(({ value: v }, i) => (f[k] || []).includes(v) || (isOpen(k, fold) && (!top || i < top || fopen[k + ":etc"])));
+  const group = (k, title, label = (v) => v, fk = k, fold = false, top = 0) => (r?.facets?.[fk]?.length && !useless(fk, k) ? (
+    <div className="fgroup fold">
+      <button type="button" className="ft fold-h" aria-expanded={isOpen(k, fold)} onClick={() => setFopen((o) => ({ ...o, [k]: !(o[k] ?? !fold) }))}>
+        {title}<span className="fold-m">{isOpen(k, fold) ? "접기" : "펼치기"}<i className={isOpen(k, fold) ? "up" : ""} /></span></button>
+      {shown(k, fk, fold, top).map(({ value: v, count: n, code }) => (
         <label key={v} className={n === 0 && !(f[k] || []).includes(v) ? "fopt zero" : "fopt"}>   {/* 12/15: 0건은 숨기지 않고 흐리게 + 선택 막음 (이미 고른 값은 해제 가능) */}
           <input type="checkbox" checked={(f[k] || []).includes(v)} disabled={n === 0 && !(f[k] || []).includes(v)} onChange={() => tog(k, v)} /><span className="ftx" title={label(v)}>{label(v)}</span>{code && <small className="fcode">{code}</small>}<span className="n">{n}</span></label>
       ))}
+      {top > 0 && isOpen(k, fold) && r.facets[fk].length > top && (() => {
+        const rest = r.facets[fk].slice(top).filter(({ value: v }) => !(f[k] || []).includes(v));
+        return rest.length > 0 && <button type="button" className="fopt etc" aria-expanded={!!fopen[k + ":etc"]} onClick={() => setFopen((o) => ({ ...o, [k + ":etc"]: !o[k + ":etc"] }))}>
+          <span className="ftx">{fopen[k + ":etc"] ? "기타 접기" : `기타 ${rest.length}곳`}</span><i className={fopen[k + ":etc"] ? "up" : ""} />{!fopen[k + ":etc"] && <span className="n">{rest.reduce((a, x) => a + x.count, 0)}</span>}</button>;
+      })()}
     </div>) : null);
   return (
     <>
@@ -131,7 +138,7 @@ function DatasetResults({ q, query }) {
           <div className="ftop">{group("category", "데이터 유형")}</div>   {/* 12/16 B안: 데이터 유형(큰 분류)만 연한 바탕 — 아래 조건과 단계 차이. 구체 UI는 DKI */}
           {group("health_theme", "보건 주제")}
           {group("topic", "질병분류(KCD)", undefined, "topic", true)}   {/* 12/16: 이름 '질환' → '질병분류(KCD)', 기본은 접힘 · 데이터 범주 필터는 뺌(상세 화면 · HealthDCAT-KR 항목에는 그대로) */}
-          {group("org", "데이터 제공 기관", undefined, "organization", true)}   {/* 12/18: 데이터 유형 · 보건 주제만 펼침, 나머지는 접힘 */}
+          {group("org", "데이터 제공 기관", undefined, "organization", true, 9)}   {/* 12/18: 데이터 유형 · 보건 주제만 펼침, 나머지는 접힘 */}
           <div className="fgroup fold"><button type="button" className="ft fold-h" aria-expanded={!!(fopen.year || f.yf || f.yt)} onClick={() => setFopen((o) => ({ ...o, year: !o.year }))}>
               수집 기간<span className="fold-m">{fopen.year || f.yf || f.yt ? "접기" : "연도 선택"}<i className={fopen.year || f.yf || f.yt ? "up" : ""} /></span></button>
             {(fopen.year || f.yf || f.yt) && <div className="fyears">   {/* 12/16: 직접 입력 → 연도 선택 */}

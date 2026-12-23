@@ -88,6 +88,11 @@ def _facet(pairs):
     return [{"value": v, "count": n} for v, n in pairs]
 
 
+def _org_facet(pairs, chosen):
+    """제공 기관: 지금 조건에서 건수 많은 순, 0건은 뺌 — 이미 고른 기관은 0건이어도 남김(해제할 수 있게). 상위 9곳 + 기타로 나누는 것은 화면 (12/23)"""
+    return _facet([(v, n) for v, n in pairs if n or v in (chosen or [])])
+
+
 # ------------------------------------------------------------------ API-01 검색
 @router.get("/datasets/search")
 def search(q: str = "", category: str = "", topic: str = "", org: str = "", channel: str = "", apply_type: str = "",
@@ -118,7 +123,7 @@ def search(q: str = "", category: str = "", topic: str = "", org: str = "", chan
         # 결과가 5건 미만일 때 따로 보여 줄 유사한 데이터셋 (의미검색, 기준값 이상 가까운 순 최대 50건 — 화면은 5건 먼저, 없으면 빈 목록 → 영역 숨김) — 12/8
         "similar": [{**_card(x), "similarity": x["sim"]} for x in r.get("similar") or []],
         "facets": {"category": _facet(f["category"]), "topic": [{**x, "code": kcd.get(x["value"])} for x in _facet(f["topic"])],   # 12/16: 질환 옆 KCD 범위
-                   "organization": _facet(f["org"]),
+                   "organization": _org_facet(f["org"], SR.join_org(_split(org), [v for v, _ in f["org"]])),
                    "health_category": _facet(f["hcat"]), "health_theme": _facet(f["htheme"]),   # 12/15: 데이터 범주 · 보건 주제
                    "channel": _facet(f["channel"]), "apply_type": _facet(f["access"])},
     }
@@ -129,10 +134,10 @@ EMPTY_TEXT = "-"          # 값이 없을 때 화면·API 에 같이 쓰는 표�
 
 
 def _sysval(value, loc=None):
-    ok = value not in (None, "")
-    return [{"value_seq": 1, "value": str(value) if ok else None, "code": None, "fill_status": "확보", "value_origin": "시스템",
+    xs = [x for x in (value if isinstance(value, list) else [value]) if x not in (None, "")]
+    return [{"value_seq": i, "value": str(x), "code": None, "fill_status": "확보", "value_origin": "시스템",
              "missing_reason": None, "scope": "공통", "offering_cd": None, "file_name": None, "evidence_loc": loc,
-             "raw_value": None, "note": None, "evidence_cnt": 0}] if ok else []
+             "raw_value": None, "note": None, "evidence_cnt": 0} for i, x in enumerate(xs, 1)]
 
 
 def _full_meta(conn, d, v, stat, base_url):
@@ -145,6 +150,7 @@ def _full_meta(conn, d, v, stat, base_url):
                           LEFT JOIN hdp.com_cd_group cs ON cs.cd_group_sn=c.tpc_cd_group_sn WHERE c.ctlg_sn=%s""",
                        (v.get("catalog_id"),)).fetchone() or {}
     o, rec = v.get("offering") or {}, v.get("record") or {}
+    lk = M.standard_links(conn, v["dataset_id"], v.get("offering_id"))
     day = lambda x: str(x)[:10] if x else None  # noqa: E731
     sysv = {
         "CAT_TITLE": cat.get("title"), "CAT_DESCRIPTION": cat.get("description_txt"), "CAT_PUBLISHER": cat.get("org_nm"),
@@ -159,6 +165,13 @@ def _full_meta(conn, d, v, stat, base_url):
         "REC_MODIFIED": day(rec.get("modified")), "REC_ISSUED": day(rec.get("issued")), "REC_CONFORMSTO": rec.get("conformsTo"),
         "REC_STATUS": rec.get("status"),
         "NDI_VIEWCNT": stat["view_cnt"], "NDI_DOWNLOADCNT": 0, "NDI_PLTFRMACCESSTOKEN": None, "NDI_SRVCTYPE": "dataset",
+        # 12/23 연결 항목 13개 중 11개 (갱신 주기 · 최근 수정일 · 레코드 원천은 값 테이블에 있음)
+        "CAT_HASPART": lk.get("catalog_children"), "CAT_ISPARTOF": lk.get("catalog_parent"), "CAT_THEME": lk.get("catalog_theme"),
+        "CAT_RECORD": f"{lk['record_cnt']}개 레코드" if lk.get("record_cnt") else None, "REC_LANGUAGE": lk.get("lang_cd"),
+        "DS_RELATION": lk.get("parent_title") if lk.get("kind") == "구성" else None,
+        "DS_ISVERSIONOF": lk.get("parent_title") if lk.get("kind") == "연도판" else None, "DS_HASVERSION": lk.get("edition_titles"),
+        "DS_ISREFERENCEDBY": f"포털 게시 논문 {lk['paper_cnt']:,}편" if lk.get("paper_cnt") else None,
+        "DS_PAGE": lk.get("guide_title"), "DIST_RIGHTS": lk.get("restriction_txt"),
     }
     by = {}
     for a in M.attrs(conn):

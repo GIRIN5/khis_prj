@@ -182,7 +182,7 @@ def ensure_org(conn, name, org_type=None, agent_cd=None, user="시스템", sourc
 
 # ------------------------------------------------------------------ 속성 (개념 attribute + 판별 구성 profile_attribute)
 STORE_COMPAT = {"VALUE": "METADATA_VALUE", "CATALOG": "CATALOG", "VERSION": "DATASET_VERSION", "DATASET": "DATASET",
-                "OFFERING": "OFFERING", "SYSTEM": "SYSTEM"}
+                "OFFERING": "OFFERING", "SYSTEM": "SYSTEM", "CONTS": "CONTS"}
 WEIGHT_OF = {"DS_TITLE": 5, "DS_PUBLISHER": 5, "DS_PUBLISHER_MANAGER": 5, "DS_KEYWORD": 4, "DS_DESCRIPTION": 2, "HDP_ITEM_INFO": 2}
 
 
@@ -210,7 +210,8 @@ VALUE_SQL = """
 SELECT m.vl_sn value_id, m.datst_ver_sn dataset_version_id, m.atrb_sn attribute_id, m.pvsn_sn offering_id, m.vl_seq value_no, m.lang_cd, m.vl_cn value_txt, m.vl_cnt value_num, to_date(m.vl_ymd, 'YYYYMMDD') value_dt, to_date(m.vl_end_ymd, 'YYYYMMDD') value_end_dt, m.vl_url_addr value_uri, m.cd_sn code_value_id, m.inst_sn org_id, m.orgtxt_cn raw_value, m.vl_src_cd origin_cd, m.stsf_stts_cd fill_status_cd, (m.rprs_yn = 'Y') is_preferred, m.rvw_stts_cd review_cd, m.rmrk_cn note_txt, m.bss_doc_sn evidence_doc_id, m.bss_pstn_cn evidence_loc_txt, m.bss_orgtxt_cn evidence_quote_txt, m.reg_dt created_at, m.rgtr_id created_by, a.atrb_cd attr_code, a.cls_cd class_name, a.korn_nm label_ko, a.rdf_atrb_nm rdf_property, a.vl_type_cd value_type,
        pa.indct_seq display_order, pa.rqt_level_cd requirement, cv.cd code,
        COALESCE(cv.cd_nm, og.inst_nm, m.vl_cn, trim_scale(m.vl_cnt)::text,
-                to_date(m.vl_ymd, 'YYYYMMDD')::text || COALESCE(' ~ ' || to_date(m.vl_end_ymd, 'YYYYMMDD')::text, ''), m.vl_url_addr) AS value,
+                to_date(m.vl_ymd, 'YYYYMMDD')::text || COALESCE(' ~ ' || to_date(m.vl_end_ymd, 'YYYYMMDD')::text, ''), m.vl_url_addr,
+                (SELECT max(t.ttl) FROM hdp.srch_doc t WHERE t.datst_sn = m.trgt_datst_sn)) AS value,   -- 12/23: 값이 다른 데이터셋이면 그 이름
        o.pvsn_cd offering_cd, m.bss_doc_sn doc_id, sd.file_nm file_name, m.bss_pstn_cn evidence_loc,
        CASE WHEN m.bss_doc_sn IS NULL THEN 0 ELSE 1 END evidence_cnt,
        m.rmrk_cn own_note_txt, COALESCE(m.rmrk_cn, a.com_rmrk_cn) note_txt
@@ -253,6 +254,25 @@ def version_values(conn, version_id, offering_id=None, scoped=True):
             pick = (mine or common or xs)[:1]
         out += [x for x in pick if x["value"]] or pick[:1]
     return out
+
+
+def standard_links(conn, dataset_id, offering_id):
+    """HealthDCAT-KR 연결 항목 — 다른 표에 이미 있는 값 (12/23): 묶음 · 연도판 · 게시 논문 수 · 자료집 · 제한 정보 · 카탈로그 상하위"""
+    return conn.execute("""
+        SELECT d.datst_knd_cd kind,
+               (SELECT max(s.ttl) FROM hdp.srch_doc s WHERE s.datst_sn = d.up_datst_sn) parent_title,
+               (SELECT array_agg(x.ttl ORDER BY x.datst_cd) FROM (SELECT c.datst_cd, max(s.ttl) ttl FROM hdp.mtdt_datst c
+                  JOIN hdp.srch_doc s ON s.datst_sn = c.datst_sn
+                 WHERE c.up_datst_sn = d.datst_sn AND c.datst_knd_cd = '연도판' AND c.oper_stts_cd = '운영' GROUP BY 1) x) edition_titles,
+               (SELECT count(DISTINCT p.ltrt_sn) FROM hdp.rsch_datst_ltrt dp JOIN hdp.rsch_ltrt p USING (ltrt_sn)
+                 WHERE dp.datst_sn = d.datst_sn AND dp.jgmt_cd = '확인' AND coalesce(dp.aprv_cd, '') <> '반려' AND NOT (p.rcntt_yn = 'Y')) paper_cnt,
+               (SELECT g.ttl FROM hdp.mtdt_dtbk g WHERE g.dtbk_cd = o.dtbk_cd) guide_title, o.lmt_cn restriction_txt,
+               (SELECT u.ttl FROM hdp.mtdt_ctlg u WHERE u.ctlg_sn = k.up_ctlg_sn) catalog_parent,
+               (SELECT array_agg(u.ttl ORDER BY u.ctlg_sn) FROM hdp.mtdt_ctlg u WHERE u.up_ctlg_sn = k.ctlg_sn) catalog_children,
+               (SELECT c.cd_nm FROM hdp.com_cd c WHERE c.cd_sn = k.tpc_cd_sn) catalog_theme, k.lang_cd,
+               (SELECT count(*) FROM hdp.mtdt_pvsn x WHERE x.ctlg_sn = k.ctlg_sn AND x.stts_cd = '게시') record_cnt
+          FROM hdp.mtdt_datst d LEFT JOIN hdp.mtdt_pvsn o ON o.pvsn_sn = %s LEFT JOIN hdp.mtdt_ctlg k ON k.ctlg_sn = o.ctlg_sn
+         WHERE d.datst_sn = %s""", (offering_id, dataset_id)).fetchone() or {}
 
 
 def main_offering(conn, dataset_id):

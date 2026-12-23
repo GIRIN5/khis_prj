@@ -106,11 +106,14 @@ function TopNav({ cur, admin }) {
   );
 }
 
+/** 머리글 통합검색 — 12/23: 데이터셋 검색 대신 대화형 AI 검색으로 (AI 검색이 꺼진 환경에서는 예전처럼 데이터셋 검색) */
 function QuickSearch() {
   const [q, setQ] = useState("");
+  const ai = on("ai_search");
+  const send = (t) => { const x = t.trim(); go(`/search?tab=${ai ? "ai" : "dataset"}${x ? `&q=${encodeURIComponent(x)}` : ""}`); setQ(""); };
   return (
-    <form className="qsearch" onSubmit={(e) => { e.preventDefault(); go(`/search?tab=dataset&q=${encodeURIComponent(q.trim())}`); setQ(""); }}>
-      <SuggestInput value={q} onChange={setQ} onPick={(t) => { go(`/search?tab=dataset&q=${encodeURIComponent(t)}`); setQ(""); }} placeholder="통합검색" />
+    <form className="qsearch" onSubmit={(e) => { e.preventDefault(); send(q); }}>
+      <SuggestInput value={q} onChange={setQ} onPick={send} placeholder="통합검색" enabled={!ai} />
       <button type="submit" aria-label="검색"><Icon n="search" /></button>
     </form>
   );

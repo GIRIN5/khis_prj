@@ -1007,8 +1007,10 @@ body { background: var(--bg); font-size: 14.5px; }
 
 /* 12/16 필터: 질환 옆 KCD 범위 · 데이터 유형과 세부 조건 사이 구분 · 수집 기간 선택 */
 .fopt .fcode { display: inline-block; font-size: 10.5px; line-height: 1; color: #6b7480; background: #eef0f3; border-radius: 4px; padding: 2px 5px; margin-left: 6px; vertical-align: 1px; }
-.ftop { background: #f3f5f8; border-radius: 8px; margin: 10px 10px 4px; }
-.ftop .fgroup { border-bottom: 0; padding: 10px 12px; }
+/* 12/23: 데이터 유형 = 나머지 필터 전체의 위 단계 — 필터 머리와 이어진 띠로 놓고, 그 아래에 나머지 필터를 같은 간격 · 선으로 */
+.ftop { background: #e9eff8; border-bottom: 1px solid #c9d5e6; }
+.ftop .fgroup { border-bottom: 0; padding-top: 16px; padding-bottom: 16px; }
+.facets .ftop .ft { font-size: 16px; }
 .fyears select { flex: 1; min-width: 0; height: 30px; }
 
 /* 12/16 필터 한 줄 유지: 여백 · 글자 조금 줄이고, 그래도 넘치면 말줄임(마우스 올리면 전체 이름) */
@@ -1025,3 +1027,7 @@ body { background: var(--bg); font-size: 14.5px; }
 .fgroup .fold-m { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; color: #6b7480; }
 .fgroup .fold-m i { width: 7px; height: 7px; border-right: 1.6px solid #6b7480; border-bottom: 1.6px solid #6b7480; transform: translateY(-2px) rotate(45deg); }
 .fgroup .fold-m i.up { transform: translateY(2px) rotate(-135deg); }
+/* 12/23 제공 기관: 상위 9곳 + 기타 */
+.fgroup button.fopt.etc { width: 100%; background: none; border: 0; font: inherit; font-size: 13.5px; font-weight: 600; color: #6b7480; text-align: left; cursor: pointer; }
+.fgroup .etc i { flex: none; width: 6px; height: 6px; margin-left: 4px; border-right: 1.6px solid #6b7480; border-bottom: 1.6px solid #6b7480; transform: translateY(-2px) rotate(45deg); }
+.fgroup .etc i.up { transform: translateY(2px) rotate(-135deg); }

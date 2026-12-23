@@ -149,6 +149,25 @@ def code_map(conn, group, short=False):
                                                      WHERE g.cd_group_cd = %s AND v.use_yn = 'Y'""", (group,))}
 
 
+def join_org(org, names):
+    """쉼표가 든 기관명이 쉼표로 쪼개져 온 것을 다시 붙임 — 예: '국립대병원 (부산대, 전남대, 경북대)' (12/23). 나머지 값은 그대로"""
+    known = {"".join(n.split()): n for n in names if n and "," in n}
+    if not org or not known:
+        return org
+    out, i = [], 0
+    while i < len(org):
+        for j in range(len(org), i + 1, -1):
+            nm = known.get("".join(",".join(org[i:j]).split()))
+            if nm:
+                out.append(nm)
+                i = j
+                break
+        else:
+            out.append(org[i])
+            i += 1
+    return out
+
+
 def search(conn, q="", category=None, topic=None, org=None, year_from=None, year_to=None, access=None, sort="relevance",
            limit=200, use_ai=False, channel=None, sem_q=None, similar=False, health_category=None, health_theme=None):
     """반환: {items, facets, mode, relax, total}. 키워드 검색·0건 넓혀 찾기는 DB 함수 hdp.search_full (검색 시험과 같은 함수)
@@ -160,6 +179,7 @@ def search(conn, q="", category=None, topic=None, org=None, year_from=None, year
         r["access_type"] = ACCESS_KO.get(r.pop("access_type_cd"), "링크연결")
     by_cd = {r["offering_cd"]: r for r in rows}
     all_rows = rows      # 필터 목록은 전체 카탈로그 기준으로 고정 (검색·선택에 따라 항목이 사라지지 않게, 11/16 — 차이 기록 D-05)
+    org = join_org(org, {r["org_name"] for r in all_rows})
     mode, relax = "전체 목록", None
     if terms_of(q):
         hits = conn.execute("SELECT offering_cd, score, matched, relax_cd, used_q FROM hdp.search_full(%s)", (q,)).fetchall()
@@ -237,7 +257,7 @@ def search(conn, q="", category=None, topic=None, org=None, year_from=None, year
         "topic": facet("topic", lambda r: r["themes"] or [], codes=code_names(conn, "KCD_CHAPTER", short=True)),
         "hcat": facet("hcat", lambda r: r.get("health_categories") or [], codes=code_names(conn, "HEALTH_CATEGORY")),
         "htheme": facet("htheme", lambda r: r.get("health_themes") or [], codes=code_names(conn, "HEALTH_THEME")),
-        "org": facet("org", lambda r: [r["org_name"]], 12, org),
+        "org": facet("org", lambda r: [r["org_name"]]),
         "access": facet("access", lambda r: [r["access_type"]]),
         "channel": facet("channel", lambda r: [r["channel"]]),
     }
