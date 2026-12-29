@@ -117,6 +117,11 @@ def main():
          WHERE d.src_cd = 'PUBMED' AND NOT EXISTS (SELECT 1 FROM hdp.rsch_ltrt_aut x WHERE x.ltrt_sn = d.ltrt_sn)
         ON CONFLICT DO NOTHING""").rowcount
     n["저자 행 추가 (pmd)"] += k
+    # 2-c) 저자 키워드 — pmd 에서 (예전엔 옮기지 않아 화면용 논문 표의 키워드가 비어 있었음, 12/29). 빈 칸만 채움
+    k = conn.execute("""UPDATE hdp.rsch_ltrt d SET kywd_list = x.k
+          FROM (SELECT pmid, array_agg(keyword ORDER BY seq) k FROM pmd.pmd_keyword GROUP BY pmid) x
+         WHERE d.src_cd = 'PUBMED' AND d.src_idntf_no = x.pmid AND coalesce(cardinality(d.kywd_list), 0) = 0""").rowcount
+    n["키워드 채움 (pmd)"] += k
     conn.execute("""UPDATE hdp.rsch_ltrt d SET aut_cnt = x.n FROM (SELECT ltrt_sn document_id, count(*) n FROM hdp.rsch_ltrt_aut GROUP BY 1) x
                      WHERE x.document_id = d.ltrt_sn AND d.aut_cnt IS DISTINCT FROM x.n AND d.src_cd = 'PUBMED'""")
 

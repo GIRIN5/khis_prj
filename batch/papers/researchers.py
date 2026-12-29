@@ -10,16 +10,18 @@
 순서
   0. 저자 채우기: PubMed 논문 중 저자 행이 없는 문서 → PubMed 원본(pmd.pmd_author)에서 복사 (이름 · 약칭 · ORCID · 첫 소속)
   1. 대상: 판정 '확인'인 (데이터셋, 논문) 연결이 하나라도 있는 논문의 저자. 연구단 · 컨소시엄 같은 단체 저자는 뺌
-  2. 이름 표기(소문자 · 기호 제거, 국문은 띄어쓰기 제거)마다 따로 시작 (R-10)
-  3. 근거가 있을 때만 같은 사람:
-       같은 ORCID / 같은 표기면서 한쪽만 ORCID / 같은 기관 계열  (STRICT_FAMILY 참고)
-     서로 다른 ORCID 는 합치지 않음 · ORCID 없이 기관 계열이 둘 이상이면 계열별로 나눔 (R-11 '기관여러곳')
-     같은 ORCID 가 다른 이름에 붙으면 가장 많이 붙은 이름의 것으로 봄 (R-11 'ORCID오류')
-  4. 사람 판정(rsch.researcher_rule, 의정원 연구자확인 시트)이 최우선: '같은 사람'이면 합치고 '보정'이면 그 연구자로
-  5. 같은 이름이 둘 이상으로 나뉘면 연구자키에 '-ORCID끝4자리', ORCID 가 없으면 '-기관계열'
-  KCI 저자는 국문 이름만 있어 PubMed 저자와 같은 사람으로 합치지 않음 (이름 표기가 달라 자연히 따로 잡힘)
+  2. 같은 사람 판정 (12/29 개편 — 위에서부터 차례로, 정해지면 끝)
+       ① 이름이 다르면 다른 사람. ORCID 가 같을 때는 표기 차이(국문 · 영문, 순서, 이니셜, 철자)까지 같은 이름으로 봄
+       ② 둘 다 ORCID 가 있으면 번호가 같을 때만 같은 사람. 한 번호가 전혀 다른 이름에 붙으면 가장 많이 쓴 이름의 것으로 보고 나머지는 무시
+       ③ 소속이 같으면 같은 사람 (병원은 소속 대학으로). 소속을 모르면 그 이름의 소속이 하나뿐일 때만
+       ④ 공저자가 1명이라도 겹치면 같은 사람 (겹치는 수가 많은 쪽부터). 번호가 서로 다르면 합치지 않음
+       ⑤ 번호가 달라도 이름 · 소속이 같고, 이메일이 같거나 학과가 같으면서 공저자가 3명 이상(20% 이상) 겹치면 같은 사람 (한 사람이 번호를 둘 이상 쓴 경우)
+     검증(ORCID 절반을 가리고 비교): 다른 사람이 섞인 묶음 180 → 75, 쪼개진 사람 100 → 48
+  3. 사람이 직접 한 판정(hdp.rsch_rscr_rul)이 최우선. 프로그램이 넣은 판정(MACHINE)은 쓰지 않음
+  4. 같은 이름이 둘 이상으로 나뉘면 연구자키에 '-ORCID끝4자리', ORCID 가 없으면 '-소속'
 결과: data/papers_work/researcher/연구자_확인목록_YYMMDD.xlsx — 같은 이름이 여러 연구자로 나뉜 사례 전체 (논문 수 많은 순 · 기존 사람 판정도 함께 보여 줌)
 """
+import difflib
 import re
 import sys
 from collections import Counter, defaultdict
@@ -32,10 +34,6 @@ from psycopg.rows import dict_row
 from backend.core import config
 
 OUT = config.ROOT / "data" / "papers_work" / "researcher"
-# 같은 표기 + ORCID 가 하나뿐일 때, ORCID 없는 행을 기관 계열이 달라도 합칠지.
-#   False(기본) = 의정원 R-11 그대로 합침 — 여러 기관에 걸친 연구자(예: Kyungdo Han 숭실대 · 가톨릭대)가 둘로 갈라지지 않음
-#   True        = 기관 계열이 다르면 나눔 — 이름만 같은 다른 사람(예: Hyung Woo Kim 호흡기 · 신장)은 가르지만 다기관 연구자가 갈라짐
-STRICT_FAMILY = False
 GROUP = re.compile(r"consortium|investigators|study group|working group|collaborat|committee|network|society|association|team\b|"
                    r"연구단|위원회|컨소시엄|연구회|학회|협의체", re.I)
 # 기관 계열 (C-10): 병원 → 소속 대학 · 개편 기관 → 현재 이름 · 같은 기관 다른 표기 → 하나로
@@ -61,6 +59,8 @@ FAMILY = [
 FAMILY = [(re.compile(p, re.I), f) for p, f in FAMILY]
 
 
+GENERIC = re.compile(r"^(the)?(graduate|college|school|department|faculty|division|institute|research|center|centre|medical|hospital|public|health|of|and|for|medicine|nursing|"
+                     r"pharmacy|dentistry|sciences?|korean|oriental|clinical|biomedical|preventive|university|the|in|dental|data|statistics)+$")
 ORCID_RE = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
 
 
@@ -70,112 +70,225 @@ def norm_name(n):
 
 
 def family(aff):
+    """소속 → 비교용 키"""
+    return org(aff)[0]
+
+
+def org(aff):
+    """소속 → (비교용 키, 화면에 보일 이름). 국문 기관은 둘이 같고, 영문은 원문 표기 그대로 보여 줌 (12/29)"""
     a = aff or ""
     for rx, f in FAMILY:
         if rx.search(a):
-            return f
+            return f, f
     m = re.search(r"([가-힣]{2,}(?:대학교|대학|병원|의료원|연구원|센터|공단|청|처|원))", a)
     if m:
-        return m.group(1)
-    for seg in re.split(r"[,;]", a):
-        if re.search(r"universit|hospital|institute|center|centre|college|school|agency|service|ministry|corporation|company|inc\b", seg, re.I):
-            return re.sub(r"[^0-9a-z]", "", seg.lower())[:40] or None
-    return None
+        return m.group(1), m.group(1)
+    segs = [x.strip() for x in re.split(r"[,;]", a)]           # 대학 → 병원 → 그 밖 순. '간호대학'처럼 어디인지 알 수 없는 이름은 건너뜀 (12/29)
+    for rx in ("universit", "hospital|medical center", r"institute|center|centre|agency|service|ministry|corporation|company|association|foundation|inc\b|college|school"):
+        for seg in segs:
+            k = re.sub(r"[^0-9a-z]", "", seg.lower())[:40]
+            if re.search(rx, seg, re.I) and len(k) > 3 and not GENERIC.match(k):
+                return k, re.sub(r"^(from |and |\d+ ?)+", "", re.sub(r"\S+@\S+", "", seg), flags=re.I).strip(" .")[:100]
+    return None, None
+
+
+KO = re.compile(r"[가-힣]")
+# 사람이 아니라 프로그램이 넣은 판정 — 쓰지 않음 (12/29 개편)
+MACHINE = {"규칙 적용(Claude)", "자동", "자동 제안", "Claude 1차 (검토 필요)"}
+
+
+def _tok(s): return [x for x in (re.sub(r"[^a-z]","",t.lower()) for t in re.split(r"[\s\-‐‑–,.]+",s or "")) if x]
+def same_person_name(a,b):
+    """ORCID 가 같을 때만 쓰는 느슨한 비교 — 순서 · 이니셜 · 철자 차이까지 같은 이름으로 봄 (영문)"""
+    A,B=_tok(a),_tok(b)
+    if not A or not B: return False
+    if sorted("".join(A))==sorted("".join(B)): return True
+    for sx in (A[-1],A[0]):
+        for sy in (B[-1],B[0]):
+            if sx!=sy: continue
+            r=A[:-1] if sx==A[-1] else A[1:]; q=B[:-1] if sy==B[-1] else B[1:]
+            rr,qq="".join(r),"".join(q); i,j="".join(t[0] for t in r),"".join(t[0] for t in q)
+            if rr==i or qq==j:                       # 한쪽이 이니셜: 앞 글자가 맞아야 함
+                if i[:1]==j[:1]: return True
+                continue
+            if difflib.SequenceMatcher(None,rr,qq).ratio()>=.7: return True
+    return difflib.SequenceMatcher(None,"".join(sorted(A)),"".join(sorted(B))).ratio()>=.85
+def trace(aff):
+    """소속 글에서 (이메일, 학과) — ORCID 가 달라도 같은 사람인지 볼 때만 씀"""
+    a = aff or ""
+    mail = {m.lower().rstrip(".") for m in re.findall(r"[\w.\-]+@[\w\-]+(?:\.[\w\-]+)+", a)}
+    dept = {re.sub(r"[^a-z가-힣]", "", x.lower()) for x in re.split(r"[,;]", a) if re.search(r"department|division|학과|교실", x, re.I)} - {""}
+    return mail, dept
+
+
+def group(rows,use_co=True,hub=0,min_co=1):
+    """rows: k(이름 표기) n(이름) e(영문명) o(ORCID) f(소속) d(논문). 반환: 행 번호 목록들, 무시한 ORCID 행 수"""
+    co=defaultdict(set); cnt=Counter()
+    for r in rows: co[r["d"]].add(r["k"])
+    for v in co.values(): cnt.update(v)
+    if hub: co={d:{x for x in v if cnt[x]<=hub} for d,v in co.items()}
+    byo=defaultdict(lambda:defaultdict(list))
+    for i,r in enumerate(rows):
+        if r["o"] and ORCID_RE.match(r["o"]): byo[r["o"]][r["k"]].append(i)
+    G=[]; done=set(); bad=0
+    def new(ix,o):
+        G.append({"i":list(ix),"o":o,"d":{rows[i]["d"] for i in ix},"f":{rows[i]["f"] for i in ix}-{None},"k":{rows[i]["k"] for i in ix}}); return len(G)-1
+    for o,v in sorted(byo.items()):
+        forms={k:{x for i in ix for x in (rows[i]["n"],rows[i]["e"]) if x and not KO.search(x)} for k,ix in v.items()}
+        left=sorted(v,key=lambda k:(-len(v[k]),k)); cl=[]
+        while left:
+            c=[left.pop(0)]
+            for k in list(left):
+                if any(same_person_name(a,b) for q in c for a in forms[q] for b in forms[k]): c.append(k); left.remove(k)
+            cl.append(c)
+        cl.sort(key=lambda c:-sum(len(v[k]) for k in c)); n=[sum(len(v[k]) for k in c) for c in cl]
+        if len(cl)>1 and n[0]==n[1]: bad+=sum(n); continue              # 누구 번호인지 알 수 없음 → 아무에게도 안 씀
+        ix=[i for k in cl[0] for i in v[k]]; bad+=sum(n[1:]); new(ix,o); done.update(ix)
+    names=defaultdict(set)
+    for g,x in enumerate(G):
+        for k in x["k"]: names[k].add(g)
+    rest=defaultdict(list)
+    for i,r in enumerate(rows):
+        if i not in done: rest[r["k"]].append(i)
+    alive=[True]*len(G)
+    def merge(a,b):                                                       # b 를 a 로
+        x,y=G[a],G[b]; x["i"]+=y["i"]; x["o"]=x["o"] or y["o"]
+        for k in "dfk": x[k]|=y[k]
+        for k in y["k"]: names[k].discard(b); names[k].add(a)
+        alive[b]=False
+    def shared(a,b):
+        x,y=G[a],G[b]; me=x["k"]|y["k"]
+        A=set().union(*(co[d] for d in x["d"])); B=set().union(*(co[d] for d in y["d"])); return len((A&B)-me)
+    for k,ix in sorted(rest.items()):
+        og=sorted(names[k]); fams=set().union(*(G[g]["f"] for g in og)) if og else set(); fams|={rows[i]["f"] for i in ix}-{None}
+        sub=defaultdict(list); lone=len(fams)<=1 and len(og)<=1; anyf=next(iter(fams),None)
+        for i in ix:
+            f=rows[i]["f"] or (anyf if lone else None); sub[f if f or lone else ("?",i)].append(i)
+        for f,jx in sorted(sub.items(),key=lambda x:str(x[0])):
+            b=new(jx,None); alive.append(True)
+            hit=[g for g in og if lone or (f in G[g]["f"])] if not isinstance(f,tuple) else []
+            if len(hit)>1:
+                s=sorted(((shared(g,b),g) for g in hit),reverse=True); hit=[s[0][1]] if s[0][0]>s[1][0] else []
+            for q in G[b]["k"]: names[q].add(b)
+            if hit: merge(hit[0],b)
+    if use_co:
+        for k in sorted(names):
+            while True:
+                L=sorted(g for g in names[k] if alive[g]); best=(0,0,0)
+                if len(L)<2: break
+                C={g:set().union(*(co[d] for d in G[g]["d"])) for g in L}
+                for x in range(len(L)):
+                    for y in range(x+1,len(L)):
+                        a,b=L[x],L[y]
+                        if G[a]["o"] and G[b]["o"] or G[a]["d"]&G[b]["d"]: continue
+                        n=len((C[a]&C[b])-G[a]["k"]-G[b]["k"])
+                        if n>=min_co and n>best[0]: best=(n,a,b)
+                if not best[0]: break
+                _,a,b=best
+                if G[b]["o"] and not G[a]["o"]: a,b=b,a
+                merge(a,b)
+    # 번호가 달라도 같은 사람: 이름 · 소속이 같고, 이메일이 같거나 (학과가 같고 공저자가 3명 이상 · 20% 이상 겹침). 한 논문에 같이 나오면 다른 사람
+    tr = {}
+    for k in sorted(names):
+        while True:
+            L = sorted((g for g in names[k] if alive[g] and G[g]["o"]), key=lambda g: (-len(G[g]["d"]), g)); hit = None
+            for x in range(len(L)):
+                for y in range(x + 1, len(L)):
+                    a, b = L[x], L[y]
+                    if hit or not G[a]["f"] & G[b]["f"] or G[a]["d"] & G[b]["d"]:
+                        continue
+                    for g in (a, b):
+                        t = [trace(rows[i].get("a")) for i in G[g]["i"]]
+                        tr[g] = (set().union(*(m for m, _ in t)), set().union(*(p for _, p in t)))
+                    n = shared(a, b); small = len(set().union(*(co[d] for d in G[b]["d"])) - G[b]["k"]) or 1
+                    if tr[a][0] & tr[b][0] or (tr[a][1] & tr[b][1] and n >= 3 and n / small >= .2):
+                        hit = (a, b)
+            if not hit:
+                break
+            merge(*hit)
+    return [G[g]["i"] for g in range(len(G)) if alive[g]],[G[g]["o"] for g in range(len(G)) if alive[g]],bad
 
 
 def build(rows, rules):
-    """rows: dict(document_id, author_no, last_no, full_nm, orcid, aff). 반환: {행 키: 연구자키}, 연구자 정보, 확인 사례"""
-    by_name = defaultdict(list)
+    """rows: dict(document_id, author_no, last_no, full_nm, eng_nm, orcid, aff). 반환: {행 키: 연구자키}, 여러 명으로 나뉜 이름, 적용한 사람 판정, 대상 못 찾은 판정, 무시한 ORCID 행"""
     for r in rows:
-        r["nk"] = norm_name(r["full_nm"])
-        r["fam"] = family(r["aff"])
+        r["nk"], r["fam"] = norm_name(r["full_nm"]), family(r["aff"])
         o = (r["orcid"] or "").strip().upper()
         r["orcid"] = o if ORCID_RE.match(o) else None          # 형식이 깨진 ORCID(자리 빠짐 등)는 없는 것으로
-        if r["nk"]:
-            by_name[r["nk"]].append(r)
-    # ORCID오류: 같은 ORCID 가 여러 이름에 붙으면 가장 많이 붙은 이름만 인정
-    oc = defaultdict(Counter)
-    for r in rows:
-        if r["orcid"] and r["nk"]:
-            oc[r["orcid"]][r["nk"]] += 1
-    bad = {(o, nk) for o, c in oc.items() if len(c) > 1 for nk in c if nk != c.most_common(1)[0][0]}
-    orcid_err = len(bad)
-    for r in rows:
-        if r["orcid"] and (r["orcid"], r["nk"]) in bad:
-            r["orcid"] = None
-    assign, cases = {}, []
-    for nk, rs in by_name.items():
-        orcids = sorted({r["orcid"] for r in rs if r["orcid"]})
-        fam_of = defaultdict(set)
-        for r in rs:
-            if r["orcid"] and r["fam"]:
-                fam_of[r["orcid"]].add(r["fam"])
-        groups = defaultdict(list)                  # 내부 그룹 키 → 행
-        for r in rs:
-            if r["orcid"]:
-                groups[("o", r["orcid"])].append(r)
-        rest = [r for r in rs if not r["orcid"]]
-        rest_fams = {r["fam"] for r in rest if r["fam"]}
-        for r in rest:
-            if len(orcids) == 1:
-                o = orcids[0]
-                # 같은 표기 + 한쪽만 ORCID → 같은 사람. 단 기관 계열이 분명히 다르면 나눔
-                if not STRICT_FAMILY or not r["fam"] or not fam_of[o] or r["fam"] in fam_of[o]:
-                    groups[("o", o)].append(r); continue
-            elif len(orcids) > 1 and r["fam"]:
-                hit = [o for o in orcids if r["fam"] in fam_of[o]]
-                if len(hit) == 1:
-                    groups[("o", hit[0])].append(r); continue
-            if not orcids and len(rest_fams) <= 1:
-                groups[("n", "")].append(r); continue
-            groups[("f", r["fam"] or "기관미상")].append(r)
-        # 연구자키
-        keys = list(groups)
-        for g in keys:
-            if len(keys) == 1:
-                k = nk
-            elif g[0] == "o":
-                k = f"{nk}-{g[1][-4:]}"
-            else:
-                k = f"{nk}-{re.sub(r'[^0-9a-z가-힣]', '', (g[1] or '').lower())}"
-            for r in groups[g]:
-                assign[(r["document_id"], r["author_no"])] = k
-        if len(keys) > 1:
-            why = "나뉨" if len(orcids) >= 2 or (orcids and len(keys) > 1) else "기관여러곳"
-            info = {}
-            for g in keys:
-                k = assign[(groups[g][0]["document_id"], groups[g][0]["author_no"])]
-                info[k] = (len({r["document_id"] for r in groups[g]}), next((r["orcid"] for r in groups[g] if r["orcid"]), ""),
-                           ", ".join(f for f, _ in Counter(r["fam"] for r in groups[g] if r["fam"]).most_common(2)),
-                           (Counter(r["aff"] for r in groups[g] if r["aff"]).most_common(1) or [("", 0)])[0][0][:150])
-            cases.append((why, rs[0]["full_nm"], nk, info))
-    # 사람 판정 (R-03): 보정 → 그 연구자로 · '같은 사람' → 대상 키를 그 키로 합침
+    use = [r for r in rows if r["nk"]]
+    gs, orc, bad = group([{"k": r["nk"], "n": r["full_nm"], "e": r.get("eng_nm"), "o": r["orcid"], "f": r["fam"], "d": r["document_id"], "a": r["aff"]} for r in use])
+    main_nk = [Counter(use[i]["nk"] for i in g).most_common(1)[0][0] for g in gs]
+    many, seen, key = Counter(main_nk), set(), []
+    for g, o, nk in zip(gs, orc, main_nk):
+        fam = Counter(use[i]["fam"] for i in g if use[i]["fam"]).most_common(1)
+        k = nk if many[nk] == 1 else f"{nk}-{o[-4:]}" if o else f"{nk}-{re.sub(r'[^0-9a-z가-힣]', '', (fam[0][0] if fam else '기관미상').lower())}"
+        k, n = k[:90], 1
+        while (k if n == 1 else f"{k}-{n}") in seen:
+            n += 1
+        k = k if n == 1 else f"{k}-{n}"
+        seen.add(k); key.append(k)
+        for i in g:                                            # 묶음과 다른 번호는 잘못 붙은 것 → 연구자 ORCID 로 쓰지 않음
+            use[i]["orcid"] = o if use[i]["orcid"] == o else None
+    assign = {(use[i]["document_id"], use[i]["author_no"]): k for g, k in zip(gs, key) for i in g}
     applied, missing = Counter(), 0
-    keyset = set(assign.values())
-    for u in rules:
-        if u["rule_kind_cd"] == "보정" and u["researcher_tag"]:
-            for (d, a), k in list(assign.items()):
-                if (u["document_id"] is None or d == u["document_id"]) and norm_name(u["full_nm"]) == k.split("-")[0]:
-                    assign[(d, a)] = u["researcher_tag"]; applied["보정"] += 1
-        elif u["decision_cd"] == "같은 사람" and u["target_keys"]:
-            tag = u["researcher_tag"]
-            targets = [t for t in u["target_keys"] if t in keyset]
-            if not targets:
-                missing += 1; continue
-            for (d, a), k in list(assign.items()):
-                if k in targets:
-                    assign[(d, a)] = tag
+    for u in rules:                                            # 사람 판정이 최우선
+        if u.get("judge") in MACHINE:
+            continue
+        t = [x for x in (u["target_keys"] or []) if x in seen] or [x for x in [u["researcher_tag"]] if x in seen]
+        if not t or u["decision_cd"] == "다른 사람":
+            missing += u["decision_cd"] != "다른 사람"; continue
+        if u["rule_kind_cd"] == "보정":
+            for (d, a) in [(r["document_id"], r["author_no"]) for r in use if r["nk"] == norm_name(u["full_nm"])
+                           and (u["document_id"] is None or r["document_id"] == u["document_id"])]:
+                assign[(d, a)] = t[0]; applied["보정"] += 1
+        else:
+            for x, k in list(assign.items()):
+                if k in t:
+                    assign[x] = t[0]
             applied["같은 사람"] += 1
-        elif u["decision_cd"] == "다른 사람":
-            applied["다른 사람(그대로 나눔)"] += 1
-    return assign, cases, applied, missing, orcid_err
+    by, cases = defaultdict(lambda: defaultdict(list)), []
+    for r in use:
+        by[r["nk"]][assign[(r["document_id"], r["author_no"])]].append(r)
+    for nk, ks in by.items():
+        if len(ks) > 1:
+            cases.append(("나뉨", next(iter(ks.values()))[0]["full_nm"], nk, {
+                k: (len({r["document_id"] for r in rs}), next((r["orcid"] for r in rs if r["orcid"]), "") or "",
+                    ", ".join(f for f, _ in Counter(r["fam"] for r in rs if r["fam"]).most_common(2)),
+                    (Counter(r["aff"] for r in rs if r["aff"]).most_common(1) or [("", 0)])[0][0][:150]) for k, rs in ks.items()}))
+    return assign, cases, applied, missing, bad
+
+
+def keep_ids(per):
+    """새 묶음 → 지금 연구자 번호(rscr_sn). 겹치는 저자 행이 많은 순으로 하나씩 — 주소 · 저장된 대화에 든 번호가 바뀌지 않게 (12/29)"""
+    ov = sorted(((n, -p, k) for k, rs in per.items() for p, n in Counter(r["prev"] for r in rs if r.get("prev")).items()), reverse=True)
+    used, out = set(), {}
+    for _, p, k in ov:
+        if k not in out and -p not in used:
+            out[k] = -p; used.add(-p)
+    return out
+
+
+def person(k, rs):
+    """묶음 하나 → 연구자 행 값"""
+    orc = Counter(r["orcid"] for r in rs if r["orcid"]).most_common(1)
+    ko = [r["full_nm"] for r in rs if KO.search(r["full_nm"])]                 # 국문 이름이 있으면 국문으로 보여 줌
+    lab = defaultdict(Counter)
+    for r in rs:
+        if r["fam"]:
+            lab[r["fam"]][org(r["aff"])[1]] += 1
+    orgs = [lab[f].most_common(1)[0][0] for f, _ in Counter(r["fam"] for r in rs if r["fam"]).most_common(3)]
+    orgs = list(dict.fromkeys(orgs))
+    return {"rscr_idntf_no": k[:100], "indct_nm": Counter(ko or [r["full_nm"] for r in rs]).most_common(1)[0][0][:300], "orcid_no": orc[0][0] if orc else None,
+            "main_inst_nm_list": orgs or None,
+            "thss_cnt": len({r["document_id"] for r in rs}), "praut_thss_cnt": len({r["document_id"] for r in rs if r["author_no"] == 1}),
+            "craut_thss_cnt": len({r["document_id"] for r in rs if r["author_no"] == r["last_no"] and r["last_no"] > 1})}
 
 
 def main(apply=False, approved=False):
     dsn = config.portal_dsn() if config else __import__("os").environ["KQ_DSN"]
     with psycopg.connect(dsn, row_factory=dict_row) as c:
         q = lambda s, a=None: c.execute(s, a).fetchall()  # noqa: E731
-        cond = "verdict_cd = '확인'" + (" AND aprv_cd = '승인'" if approved else "")
+        cond = "jgmt_cd = '확인'" + (" AND aprv_cd = '승인'" if approved else "")
         # 0) 저자 채우기 (PubMed 원본)
         if q("SELECT to_regclass('pmd.pmd_author') IS NOT NULL ok")[0]["ok"]:
             k = c.execute(f"""INSERT INTO hdp.rsch_ltrt_aut (ltrt_sn, aut_seq, whol_nm, aut_abbr_nm, orcid_no, ogdp_cn)
@@ -188,13 +301,13 @@ def main(apply=False, approved=False):
             print(f"■ 저자 채우기 (PubMed 원본 → rsch.document_author): {k:,}행")
         else:
             print("■ 저자 채우기: pmd 없음 — 건너뜀")
-        rows = q(f"""SELECT a.ltrt_sn document_id, a.aut_seq author_no, a.whol_nm full_nm, a.orcid_no orcid, a.ogdp_cn aff,
-                            max(a.aut_seq) OVER (PARTITION BY a.ltrt_sn) last_no
-                     FROM hdp.rsch_ltrt_aut a WHERE a.ltrt_sn IN (SELECT ltrt_sn document_id FROM hdp.rsch_datst_ltrt WHERE {cond})""")
+        rows = q(f"""SELECT a.ltrt_sn document_id, a.aut_seq author_no, a.whol_nm full_nm, a.orcid_no orcid, a.ogdp_cn aff, a.aut_eng_nm eng_nm,
+                            max(a.aut_seq) OVER (PARTITION BY a.ltrt_sn) last_no, a.rscr_sn prev, x.orcid_no prev_orcid
+                     FROM hdp.rsch_ltrt_aut a LEFT JOIN hdp.rsch_rscr x USING (rscr_sn) WHERE a.ltrt_sn IN (SELECT ltrt_sn document_id FROM hdp.rsch_datst_ltrt WHERE {cond})""")
         ndoc = len({r["document_id"] for r in rows})
         rows = [r for r in rows if r["full_nm"] and not GROUP.search(r["full_nm"])]
         print(f"■ 대상: 판정 '확인'{' + 승인' if approved else ''} 논문 {ndoc:,}편 · 저자 기록 {len(rows):,}건 (단체 저자 제외)")
-        rules = q("SELECT rul_se_cd rule_kind_cd, ltrt_sn document_id, whol_nm full_nm, rscr_tag_nm researcher_tag, rsn_cd reason_cd, trgt_rscr_idntf_no_list target_keys, jgmt_cd decision_cd FROM hdp.rsch_rscr_rul")
+        rules = q("SELECT rul_se_cd rule_kind_cd, ltrt_sn document_id, whol_nm full_nm, rscr_tag_nm researcher_tag, rsn_cd reason_cd, trgt_rscr_idntf_no_list target_keys, jgmt_cd decision_cd, jdg_id judge FROM hdp.rsch_rscr_rul")
         assign, cases, applied, missing, orcid_err = build(rows, rules)
         per = defaultdict(list)
         for r in rows:
@@ -203,7 +316,7 @@ def main(apply=False, approved=False):
                 per[k].append(r)
         names = len({r["nk"] for r in rows})
         print(f"■ 이름 표기 {names:,}개 → 연구자 {len(per):,}명 · ORCID 있는 연구자 {sum(1 for v in per.values() if any(x['orcid'] for x in v)):,}명")
-        print(f"  나뉜 이름 {len(cases):,}개 · ORCID오류 처리 {orcid_err:,} · 사람 판정 적용 {dict(applied)} · 대상 키를 못 찾은 판정 {missing:,}")
+        print(f"  나뉜 이름 {len(cases):,}개 · 이름과 맞지 않아 무시한 ORCID {orcid_err:,}건 · 사람 판정 적용 {dict(applied)} · 대상 키를 못 찾은 판정 {missing:,}")
         known = defaultdict(list)                      # 이름 표기 키 → 기존 사람 판정 (의정원 연구자확인 시트 등)
         for u in rules:
             if u["researcher_tag"]:
@@ -212,16 +325,13 @@ def main(apply=False, approved=False):
         if apply:
             c.execute("UPDATE hdp.rsch_ltrt_aut SET rscr_sn = NULL WHERE rscr_sn IS NOT NULL")
             c.execute("DELETE FROM hdp.rsch_rscr")
-            for k, rs in per.items():
-                nm = Counter(r["full_nm"] for r in rs).most_common(1)[0][0]
-                orc = Counter(r["orcid"] for r in rs if r["orcid"]).most_common(1)
-                orgs = [f for f, _ in Counter(r["fam"] for r in rs if r["fam"]).most_common(3)]
-                docs = {r["document_id"] for r in rs}
-                rid = c.execute("""INSERT INTO hdp.rsch_rscr (rscr_idntf_no, indct_nm, orcid_no, main_inst_nm_list, thss_cnt, praut_thss_cnt, craut_thss_cnt)
-                                   VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING rscr_sn researcher_id""",
-                                (k[:100], nm[:300], orc[0][0] if orc else None, orgs or None, len(docs),
-                                 len({r["document_id"] for r in rs if r["author_no"] == 1}),
-                                 len({r["document_id"] for r in rs if r["author_no"] == r["last_no"] and r["last_no"] > 1}))).fetchone()["researcher_id"]
+            ids = keep_ids(per)
+            for k, rs in sorted(per.items(), key=lambda x: x[0] not in ids):          # 쓰던 번호부터 넣고 새 연구자는 다음 번호로
+                v = person(k, rs)
+                col, ph = ", ".join(v), ", ".join(f"%({x})s" for x in v)
+                rid = c.execute(f"INSERT INTO hdp.rsch_rscr ({col}) VALUES ({ph}) RETURNING rscr_sn" if k not in ids else
+                                f"INSERT INTO hdp.rsch_rscr (rscr_sn, {col}) OVERRIDING SYSTEM VALUE VALUES (%(id)s, {ph}) RETURNING rscr_sn",
+                                v | {"id": ids.get(k)}).fetchone()["rscr_sn"]
                 c.execute("UPDATE hdp.rsch_ltrt_aut SET rscr_sn = %s WHERE (ltrt_sn, aut_seq) IN (SELECT * FROM unnest(%s::bigint[], %s::int[]))",
                           (rid, [r["document_id"] for r in rs], [r["author_no"] for r in rs]))
             c.commit()
