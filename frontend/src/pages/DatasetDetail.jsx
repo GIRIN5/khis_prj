@@ -8,6 +8,9 @@ import { on, SOON } from "../features";
 import { fmtN, KwChip, PaperCard, ResearcherDrawer } from "../components/Catalog";
 
 
+// 12/30: 항목정의서(테이블 · 컬럼 표)는 상세 화면에서 숨김 — DB 값은 그대로. 다시 보이려면 true
+const SHOW_ELEMENTS = false;
+
 export default function DatasetDetail({ route }) {
   const id = Number(route.parts[1]);
   const vid = route.query.v;
@@ -90,7 +93,7 @@ export default function DatasetDetail({ route }) {
               <InfoGroups d={d} />
             </div>
 
-            {nElem > 0 && <div className="card"><h3>항목정의서 <span className="card-sub">테이블 {tables.length}개 · 항목 {nElem}개</span></h3>
+            {SHOW_ELEMENTS && nElem > 0 && <div className="card"><h3>항목정의서 <span className="card-sub">테이블 {tables.length}개 · 항목 {nElem}개</span></h3>
               {tables.filter((t) => t.elements.length).map((t) => <TableBlock key={t.table_id} t={t} onCode={setCodeSet} />)}
             </div>}
 

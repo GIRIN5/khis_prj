@@ -77,7 +77,7 @@ function Logo() {
   return (
     <a className="logo-wrap" href="#/home">
       <span className="logo-mark"><LogoMark /></span>
-      <span><div className="logo-t">보건의료데이터 중개포털</div><div className="logo-s">HEALTH DATA BROKERAGE PORTAL</div></span>
+      <span><div className="logo-t">보건의료데이터 중개 포털</div><div className="logo-s">HEALTH DATA BROKERAGE PORTAL</div></span>
     </a>
   );
 }
@@ -123,7 +123,7 @@ function Footer() {
   return (
     <footer className="footer no-print"><div className="footer-in">
       <div className="f-brand">
-        <b>보건의료데이터 중개포털</b>
+        <b>보건의료데이터 중개 포털</b>
         <div>HealthDCAT-KR 표준 메타데이터로 흩어진 보건의료데이터를 찾고, 연구 근거와 신청까지 잇는 포털{on("admin") ? " (프로토타입)" : ""}</div>
       </div>
       <div className="f-cols">

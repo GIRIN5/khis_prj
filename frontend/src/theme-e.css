@@ -624,3 +624,46 @@ h4.ig-title { background: var(--tint); padding: 8px 12px; border-radius: 8px; ma
 .ai-rp-h .who { border-color: #E9ECF0; color: #4E5561; font-weight: 500; }
 .ai-rp-h .who em { color: #8A919C; }
 .ai-rp-h .lb { color: #4E5561; font-weight: 600; }
+
+/* 12/29 의정원 요청: AI 답변 자리 고정 + 더보기 — 글이 써지는 동안 아래 데이터셋이 움직이지 않음 */
+.ai-fold-in { overflow: hidden; }
+.ai-fold-b { display: flex; justify-content: center; align-items: center; height: 30px; }
+.ai-fold-b button { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 4px 10px; font: inherit; font-size: 13px; font-weight: 600; color: var(--accent); cursor: pointer; white-space: nowrap; }
+.ai-fold-b button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ai-fold-b svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ai-fold.open .ai-fold-b svg { transform: rotate(180deg); }
+.ai-fold.over > .ai-fold-in { -webkit-mask-image: linear-gradient(#000 calc(100% - 34px), transparent); mask-image: linear-gradient(#000 calc(100% - 34px), transparent); }
+.ai-fold.ai-sum, .ai-fold.body { padding-bottom: 4px; }
+.ai-fold.ai-sum:not(.open) > .ai-fold-in, .ai-fold.body:not(.open) > .ai-fold-in { height: 186px; }
+.ai-item .d.ai-fold { display: flex; gap: 8px; align-items: flex-end; }
+.ai-item .d.ai-fold > .ai-fold-in { flex: 1; min-width: 0; }
+.ai-item .d.ai-fold:not(.open) > .ai-fold-in { height: 5.25em; line-height: 1.75; }
+.ai-item .d.ai-fold.over > .ai-fold-in { -webkit-mask-image: none; mask-image: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.ai-item .d .ai-fold-b { flex: 0 0 66px; height: 25px; justify-content: flex-end; }
+.ai-item .d .ai-fold-b button { padding: 2px 0; font-size: 12.5px; }
+
+/* 자동완성 목록 (12/30) — 종류 표시 없이 돋보기 + 글자, 검색창 전체 폭에 맞춤 */
+.sinput, .qsearch { position: relative; }
+.sinput .sugg, .qsearch .sugg { position: static; }
+.sugg-list { top: calc(100% + 8px); padding: 10px 0; border: 1px solid var(--border); border-radius: 20px; box-shadow: 0 16px 40px rgba(35, 51, 69, .14); max-height: 420px; }
+.sugg-list li { gap: 14px; padding: 10px 24px; font-size: 16px; line-height: 1.5; color: var(--text-2); }
+.sugg-list li svg { flex: none; width: 16px; height: 16px; color: #A3ACB8; }
+.sugg-list li.on { background: var(--surface-2); }
+.sugg-list .tx b { font-weight: 600; color: var(--ink); }
+.sugg-list .tx em { margin-left: 4px; font-size: 14px; color: var(--muted); }
+.qsearch .sugg-list li { padding: 8px 18px; font-size: 14px; }
+@media (max-width: 640px) { .sugg-list li { padding: 10px 18px; font-size: 15px; } }
+
+/* 필터 적용 버튼 (12/30) — 필터 칸 맨 위에 고정 */
+.content .facets .fh.fapply { padding: 14px 16px; }
+.fapply button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; height: 46px; border: 0; border-radius: 100px; background: var(--accent); color: #fff; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; transition: background .15s, color .15s; }
+.fapply button:hover, .fapply button:focus-visible { background: var(--accent-hover); }
+.fapply button:disabled { background: #EDF1F7; color: #94A0B2; cursor: default; }
+.fapply .fcnt { display: inline-grid; place-items: center; min-width: 21px; height: 21px; padding: 0 6px; border-radius: 100px; background: #fff; color: var(--accent); font-size: 12.5px; font-weight: 700; }
+.res-head, .res-main { scroll-margin-top: 100px; }
+@media (max-width: 1100px) {   /* 한 줄로 쌓이는 화면 — 필터를 고르는 동안 버튼이 상단 메뉴 바로 아래에 따라옴 */
+  .facets { overflow: visible; }
+  .content .facets .fh.fapply { top: 72px; z-index: 5; }
+  .res-head, .res-main { scroll-margin-top: 90px; }
+}
+@media (max-width: 780px) { .content .facets .fh.fapply { top: 114px; } .res-head, .res-main { scroll-margin-top: 130px; } }

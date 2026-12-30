@@ -1,5 +1,5 @@
 // 검색 결과 - 데이터셋 · 항목 · 연구정보(논문·연구자) · 대화형 AI
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, askStream, errText } from "../api";
 import { go } from "../router";
 
@@ -65,6 +65,8 @@ function DatasetResults({ q, query }) {
   const K = "ds:" + location.hash;                  // 상세에 갔다가 뒤로 오면 불러 둔 목록 · 쪽 · 보기 방식 그대로 (필터 · 정렬은 주소에서)
   const saved = useMemo(() => kept.get(K), [K]);
   const [f, setF] = useState(() => fromQuery(query));     // 12/15: 데이터 범주 · 보건 주제 필터
+  const [g, setG] = useState(f);                    // 12/30: 고르는 중인 조건 — '필터 적용'을 눌러야 f로 넘어가 조회됨
+  const both = (u) => { setF(u); setG(u); };        // 적용 필터의 X · 전체 초기화는 바로 반영
   const [sort, setSort] = useState({ recent: "latest", name: "relevance", papers: "relevance" }[query.sort] || query.sort || "relevance");
   const [view, setView] = useState(saved?.view || "list");
   const [r, setR] = useState(null);
@@ -100,27 +102,37 @@ function DatasetResults({ q, query }) {
       first.current = false; setR(saved.r); setRp(params); setItems(saved.items); setPage(saved.page); return;
     }
     first.current = false;
-    load(1);
+    load(1, jump.current ? toList : undefined);
+    jump.current = false;
   }, [params, retry]);
+  const jump = useRef(false);
+  const main = useRef(null);
+  const side = useRef(null);
+  // 필터를 적용하면 결과 맨 위로. 한 줄로 쌓이는 좁은 화면에서는 필터 아래의 목록으로
+  const toList = () => { const m = main.current, a = side.current; const stacked = m && a && m.getBoundingClientRect().top >= a.getBoundingClientRect().bottom;
+    (stacked ? m : top.current)?.scrollIntoView({ block: "start", behavior: "smooth" }); };
+  const pend = LIST_KEYS.reduce((n, k) => { const a = f[k] || [], b = g[k] || []; return n + a.filter((x) => !b.includes(x)).length + b.filter((x) => !a.includes(x)).length; }, 0)
+    + (f.yf !== g.yf ? 1 : 0) + (f.yt !== g.yt ? 1 : 0);   // 아직 적용하지 않은 변경 수
+  const applyF = () => { if (!pend) return; jump.current = true; setF(g); };
   const goPage = (n) => load(n, () => top.current?.scrollIntoView({ block: "start", behavior: "smooth" }));   // 쪽 번호 → 그 쪽만 다시 받아 바꿈. 목록 맨 위로
   useEffect(() => { if (r && !r.error && rp) kept.set(K, { view, params: rp, r, items, page }); }, [K, view, rp, r, items, page]);
-  const tog = (k, v) => setF((x) => { const a = x[k] || []; return { ...x, [k]: a.includes(v) ? a.filter((y) => y !== v) : [...a, v] }; });
+  const tog = (k, v) => setG((x) => { const a = x[k] || []; return { ...x, [k]: a.includes(v) ? a.filter((y) => y !== v) : [...a, v] }; });
   // 값이 하나뿐이고 그게 전체 건수와 같으면(예: '제공기관에서 신청 355') 고를 의미가 없으므로 숨김 (11/30)
-  const useless = (fk, k) => { const a = r?.facets?.[fk] || []; return a.length === 1 && a[0].count === r.total && !(f[k] || []).length; };
+  const useless = (fk, k) => { const a = r?.facets?.[fk] || []; return a.length === 1 && a[0].count === r.total && !(g[k] || []).length; };
   const [fopen, setFopen] = useState({});   // 12/16: 묶음의 펼침 상태 — 누르기 전에는 fold=true 묶음만 접혀 있음 (12/23: 모든 묶음에 접기)
   const isOpen = (k, fold) => fopen[k] ?? !fold;
   // top: 앞에서부터 이만큼만 보이고 나머지는 '기타'로 묶음(누르면 펼침). 고른 값은 항상 보임 (12/23 제공 기관 9곳 + 기타)
-  const shown = (k, fk, fold, top) => r.facets[fk].filter(({ value: v }, i) => (f[k] || []).includes(v) || (isOpen(k, fold) && (!top || i < top || fopen[k + ":etc"])));
+  const shown = (k, fk, fold, top) => r.facets[fk].filter(({ value: v }, i) => (g[k] || []).includes(v) || (isOpen(k, fold) && (!top || i < top || fopen[k + ":etc"])));
   const group = (k, title, label = (v) => v, fk = k, fold = false, top = 0) => (r?.facets?.[fk]?.length && !useless(fk, k) ? (
     <div className="fgroup fold">
       <button type="button" className="ft fold-h" aria-expanded={isOpen(k, fold)} onClick={() => setFopen((o) => ({ ...o, [k]: !(o[k] ?? !fold) }))}>
         {title}<span className="fold-m">{isOpen(k, fold) ? "접기" : "펼치기"}<i className={isOpen(k, fold) ? "up" : ""} /></span></button>
       {shown(k, fk, fold, top).map(({ value: v, count: n, code }) => (
-        <label key={v} className={n === 0 && !(f[k] || []).includes(v) ? "fopt zero" : "fopt"}>   {/* 12/15: 0건은 숨기지 않고 흐리게 + 선택 막음 (이미 고른 값은 해제 가능) */}
-          <input type="checkbox" checked={(f[k] || []).includes(v)} disabled={n === 0 && !(f[k] || []).includes(v)} onChange={() => tog(k, v)} /><span className="ftx" title={label(v)}>{label(v)}</span>{code && <small className="fcode">{code}</small>}<span className="n">{n}</span></label>
+        <label key={v} className={n === 0 && !(g[k] || []).includes(v) ? "fopt zero" : "fopt"}>   {/* 12/15: 0건은 숨기지 않고 흐리게 + 선택 막음 (이미 고른 값은 해제 가능) */}
+          <input type="checkbox" checked={(g[k] || []).includes(v)} disabled={n === 0 && !(g[k] || []).includes(v)} onChange={() => tog(k, v)} /><span className="ftx" title={label(v)}>{label(v)}</span>{code && <small className="fcode">{code}</small>}<span className="n">{n}</span></label>
       ))}
       {top > 0 && isOpen(k, fold) && r.facets[fk].length > top && (() => {
-        const rest = r.facets[fk].slice(top).filter(({ value: v }) => !(f[k] || []).includes(v));
+        const rest = r.facets[fk].slice(top).filter(({ value: v }) => !(g[k] || []).includes(v));
         return rest.length > 0 && <button type="button" className="fopt etc" aria-expanded={!!fopen[k + ":etc"]} onClick={() => setFopen((o) => ({ ...o, [k + ":etc"]: !o[k + ":etc"] }))}>
           <span className="ftx">{fopen[k + ":etc"] ? "기타 접기" : `기타 ${rest.length}곳`}</span><i className={fopen[k + ":etc"] ? "up" : ""} />{!fopen[k + ":etc"] && <span className="n">{rest.reduce((a, x) => a + x.count, 0)}</span>}</button>;
       })()}
@@ -135,27 +147,28 @@ function DatasetResults({ q, query }) {
         <Btn size="sm" kind={view === "list" ? "navy" : ""} icon="list" title="카드형" onClick={() => setView("list")} />
         <Btn size="sm" kind={view === "table" ? "navy" : ""} icon="table" title="표형" onClick={() => setView("table")} />
       </div>
-      <FilterChips f={f} setF={setF} labelOf={{ apply_type: (v) => ACCESS_KO[v] || v }} />   {/* 12/21 적용 필터 — 하나씩 빼기 · 전체 초기화 */}
+      <FilterChips f={f} setF={both} labelOf={{ apply_type: (v) => ACCESS_KO[v] || v }} />   {/* 12/21 적용 필터 — 하나씩 빼기 · 전체 초기화 */}
       {/* 0건 넓혀 찾기(일반어 빼고 다시) 안내는 띄우지 않음 — 있으나 없으나 한 말만 빼므로 (12/9) */}
       <div className="res-layout">
-        <aside className="facets">
-          <div className="fh">필터<a onClick={() => setF({ category: [], topic: [], org: [], apply_type: [], yf: "", yt: "", health_category: [], health_theme: [] })}>초기화</a></div>
+        <aside className="facets" aria-label="필터" ref={side}>
+          {/* 12/30: '필터' 제목 · 초기화 대신 적용 버튼 — 고른 조건은 이 버튼을 눌러야 목록에 반영. 전체 초기화는 '적용 필터' 줄에 있음 */}
+          <div className="fh fapply"><button type="button" disabled={!pend} onClick={applyF}>필터 적용{pend > 0 && <span className="fcnt">{pend}</span>}</button></div>
           <div className="ftop">{group("category", "데이터 유형")}</div>   {/* 12/16 B안: 데이터 유형(큰 분류)만 연한 바탕 — 아래 조건과 단계 차이. 구체 UI는 DKI */}
           {group("health_theme", "보건 주제")}
           {group("topic", "질병분류(KCD)", undefined, "topic", true)}   {/* 12/16: 이름 '질환' → '질병분류(KCD)', 기본은 접힘 · 데이터 범주 필터는 뺌(상세 화면 · HealthDCAT-KR 항목에는 그대로) */}
           {group("org", "데이터 제공 기관", undefined, "organization", true, 9)}   {/* 12/18: 데이터 유형 · 보건 주제만 펼침, 나머지는 접힘 */}
-          <div className="fgroup fold"><button type="button" className="ft fold-h" aria-expanded={!!(fopen.year || f.yf || f.yt)} onClick={() => setFopen((o) => ({ ...o, year: !o.year }))}>
-              수집 기간<span className="fold-m">{fopen.year || f.yf || f.yt ? "접기" : "연도 선택"}<i className={fopen.year || f.yf || f.yt ? "up" : ""} /></span></button>
-            {(fopen.year || f.yf || f.yt) && <div className="fyears">   {/* 12/16: 직접 입력 → 연도 선택 */}
+          <div className="fgroup fold"><button type="button" className="ft fold-h" aria-expanded={!!(fopen.year || g.yf || g.yt)} onClick={() => setFopen((o) => ({ ...o, year: !o.year }))}>
+              수집 기간<span className="fold-m">{fopen.year || g.yf || g.yt ? "접기" : "연도 선택"}<i className={fopen.year || g.yf || g.yt ? "up" : ""} /></span></button>
+            {(fopen.year || g.yf || g.yt) && <div className="fyears">   {/* 12/16: 직접 입력 → 연도 선택 */}
               {/* 12/23: 시작은 종료 이전, 종료는 시작 이후 연도만 목록에 나옴 — 거꾸로 된 기간은 고를 수 없음 */}
-              <select aria-label="수집 기간 시작 연도" className={f.yf ? "on" : ""} value={f.yf} onChange={(e) => setF((x) => ({ ...x, yf: e.target.value }))}>
-                <option value="">시작 연도</option>{YEARS.filter((y) => !f.yt || y <= f.yt).map((y) => <option key={y} value={y}>{y}년</option>)}</select>
+              <select aria-label="수집 기간 시작 연도" className={g.yf ? "on" : ""} value={g.yf} onChange={(e) => setG((x) => ({ ...x, yf: e.target.value }))}>
+                <option value="">시작 연도</option>{YEARS.filter((y) => !g.yt || y <= g.yt).map((y) => <option key={y} value={y}>{y}년</option>)}</select>
               <span aria-hidden="true">~</span>
-              <select aria-label="수집 기간 종료 연도" className={f.yt ? "on" : ""} value={f.yt} onChange={(e) => setF((x) => ({ ...x, yt: e.target.value }))}>
-                <option value="">종료 연도</option>{YEARS.filter((y) => !f.yf || y >= f.yf).map((y) => <option key={y} value={y}>{y}년</option>)}</select></div>}
+              <select aria-label="수집 기간 종료 연도" className={g.yt ? "on" : ""} value={g.yt} onChange={(e) => setG((x) => ({ ...x, yt: e.target.value }))}>
+                <option value="">종료 연도</option>{YEARS.filter((y) => !g.yf || y >= g.yf).map((y) => <option key={y} value={y}>{y}년</option>)}</select></div>}
           </div>
         </aside>
-        <div className={`res-main${busy && r && !r.error ? " busy" : ""}`} aria-busy={busy}>
+        <div ref={main} className={`res-main${busy && r && !r.error ? " busy" : ""}`} aria-busy={busy}>
           <div className="res-bar" aria-hidden="true" />
           {!r ? <Empty><Spinner /> 검색 중…</Empty> : r.error ? (
             <Empty title="검색 결과를 불러오지 못했습니다">일시적인 문제일 수 있습니다. 잠시 후 다시 시도해 주세요.
@@ -400,6 +413,27 @@ function parseAnswer(text, datasets, raw = datasets) {
   return { summary: sum, pts, items: items.filter((it) => !it.dup).slice(0, 5), used };   // 최대 5개 (12/1)
 }
 
+/** 12/29 의정원 요청: 답변이 써지는 동안 아래 데이터셋이 밀려 내려가지 않게 — 자리를 처음부터 같은 높이로 두고, 넘치는 글은 '더보기'로 펼침 */
+function Fold({ className = "", children, ready = true }) {
+  const box = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [over, setOver] = useState(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    const check = () => { if (el && !open) setOver(el.scrollHeight > el.clientHeight + 2); };
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, [children, open]);
+  return (
+    <div className={`ai-fold ${className}${open ? " open" : ""}${over && !open ? " over" : ""}`}>
+      <div className="ai-fold-in" ref={box}>{children}</div>
+      <div className="ai-fold-b">{ready && over && <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{open ? "접기" : "더보기"}
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6" /></svg></button>}</div>
+    </div>
+  );
+}
+
 function AiTurn({ t }) {
   const [who, setWho] = useState(null);       // 12/21 주요 연구자 · 저자 → 연구자 팝업
   const [dsPop, setDsPop] = useState(null);   // 12/21 관련 연구 n편 → 데이터셋 기준 논문 팝업
@@ -414,6 +448,9 @@ function AiTurn({ t }) {
   const descOf = {};
   ans.items.forEach((it) => { if (it.ds && it.desc.length) descOf[it.ds.dataset_id] = it.desc.join(" "); });
   const cards = datasets.slice(0, 5);
+  const end = t.st === "done" || t.st === "error";
+  // 12/29: 데이터셋이 있으면 답변 칸 높이를 고정(Fold). 없으면 아래로 밀릴 것이 없으므로 그대로 다 보여 줌
+  const wrap = (cls, body) => (cards.length ? <Fold className={cls}>{body}</Fold> : <div className={cls}>{body}</div>);
   const caret = t.st === "streaming" && <span className="type-caret" />;
   return (
     <>
@@ -427,19 +464,21 @@ function AiTurn({ t }) {
                   {[0, 1, 2].map((i) => <div key={i} className="ai-skel" style={{ animationDelay: `${i * 120}ms` }}><span className="sk w40" /><span className="sk w25" /><span className="sk w90" /><span className="sk w70" /></div>)}</div>)
             : <>
               {t.a ? (structured
-                  ? (ans.summary && <div className="ai-sum ai-in"><div>{ans.summary}</div>
+                  ? (ans.summary && wrap("ai-sum", <><div>{ans.summary}</div>
                       {ans.pts.length > 0 && <ul className="ai-pts">{ans.pts.map((x, i) => { const m = x.match(/^([^:：]{1,14})[:：]\s*(.*)$/);
-                        return <li key={i} className="ai-fade">{m ? <><b>{m[1]}</b>{m[2]}</> : x}</li>; })}</ul>}{!ans.items.length && caret}</div>)
-                  : <div className="body"><Linkified text={(t.a || "").replace(/\[\s*D(\d+)\s*\]/gi, (m, n) => r?.datasets?.[Number(n) - 1]?.title || m)} datasets={datasets} papers={papers} onPaper={openPaper} />{caret}</div>)
+                        return <li key={i} className="ai-fade">{m ? <><b>{m[1]}</b>{m[2]}</> : x}</li>; })}</ul>}{!ans.items.length && caret}</>))
+                  : wrap("body", <><Linkified text={(t.a || "").replace(/\[\s*D(\d+)\s*\]/gi, (m, n) => r?.datasets?.[Number(n) - 1]?.title || m)} datasets={datasets} papers={papers} onPaper={openPaper} />{caret}</>))
                 : t.st === "error" ? <div className="muted">{cards.length ? "지금은 AI 답변을 만들 수 없어, 질문과 관련된 데이터셋을 먼저 보여 드립니다." : "지금은 AI 답변을 만들 수 없습니다. 잠시 후 다시 질문해 주세요."}</div>
-                : <div className="ai-sum ai-sum-skel ai-in"><div className="ai-stage"><Spinner ai /> 근거 {cards.length}건을 읽고 답변을 정리하는 중…</div><span className="sk w90" /><span className="sk w70" /><span className="sk w50" /></div>}
+                : wrap("ai-sum ai-sum-skel", <><div className="ai-stage"><Spinner ai /> 근거 {cards.length}건을 읽고 답변을 정리하는 중…</div><span className="sk w90" /><span className="sk w70" /><span className="sk w50" /></>)}
               {cards.map((d, i) => (
                 <div key={d.dataset_id} className="ai-item ai-in" style={{ animationDelay: `${120 + i * 90}ms` }}>
                   <div className="t">{(d.categories?.length ? d.categories : [d.category]).filter(Boolean).map((c) => <Badge key={c} tone={`cat-${c}`}>{c}</Badge>)}
                     <a onClick={() => go(`/dataset/${d.dataset_id}`)}>{d.title}</a></div>
                   <div className="m">{[d.org_name, d.temporal_start && `${d.temporal_start}~${d.temporal_end || ""}`,
                     d.persons && `대상자 ${Number(d.persons).toLocaleString()}명`].filter(Boolean).join(" · ")}</div>
-                  {descOf[d.dataset_id] && <div className="d ai-fade">{descOf[d.dataset_id]}</div>}
+                  {/* 12/29: 설명 자리(3줄)를 먼저 잡아 두고 채움. AI 설명이 없는 데이터셋은 답변이 끝나면 데이터셋 개요로 */}
+                  {(() => { const x = descOf[d.dataset_id] || (end && d.description ? cut(d.description, 180) : "");
+                    return x || !end ? <Fold className="d" ready={end}>{x ? <span className="ai-fade">{x}</span> : <><span className="sk w90" /><span className="sk w90" /><span className="sk w70" /></>}</Fold> : null; })()}
                   {d.papers?.length > 0 && <div className="ai-rp ai-fade" style={{ animationDelay: `${300 + i * 90}ms` }}>   {/* 12/21 관련 연구: 주요 연구자 · 편수(전체 보기) 한 줄 + 논문 3편 */}
                     <div className="ai-rp-h">
                       {/* 12/22: 논문 n편 전체 보기를 앞(왼쪽)에, 주요 연구자는 뒤(오른쪽)에 */}
@@ -459,7 +498,7 @@ function AiTurn({ t }) {
               {structured && ans.items.length > 0 && caret}
             </>}
           {t.st === "error" && t.a && <div className="muted small">답변이 중간에 끊겼습니다. 잠시 후 다시 질문해 주세요.</div>}
-          {t.st === "done" && <div className="foot ai-fade">시스템이 먼저 고른 데이터셋·논문만 근거로 답합니다. AI가 쓴 설명은 틀릴 수 있으니 상세 화면에서 확인해 주세요.</div>}
+          {t.st === "done" && <div className="foot ai-fade">시스템이 먼저 고른 데이터셋·논문만 근거로 답합니다. AI는 실수할 수 있으니 상세 화면에서 확인해 주시기 바랍니다.</div>}
           {dsPop && <DatasetPapersPop d={dsPop} onClose={() => setDsPop(null)} onWho={setWho} />}
           {who && <ResearcherDrawer id={who} onClose={() => setWho(null)} />}
         </div>

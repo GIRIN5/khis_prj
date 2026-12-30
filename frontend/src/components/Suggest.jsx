@@ -1,10 +1,18 @@
 // 검색어 자동완성 입력창 — API-04 /api/web/search/suggest (1차 오픈 설명서 5쪽, 11/24)
 // 12/23: 건수 표시 뺌 · 검색을 실행하면(엔터 · 돋보기) 추천 창을 닫음 — 늦게 도착한 추천 결과로 다시 열리지도 않음
+// 12/30: 종류(키워드 · 기관 · 데이터명) 표시 뺌 — 무엇을 골라도 그 글자로 검색하는 동작이 같음 · 목록 모양 정리
 // 글자를 칠 때마다(0.15초 쉬면) 후보를 받아 아래에 보여 줌. ↑↓ 로 고르고 Enter, Esc 로 닫기. 고르면 onPick(글자)
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { Icon } from "./ui";
 
-const TYPE_TONE = { 키워드: "kw", 기관: "org", 데이터명: "ds" };
+/** 친 글자는 보통 굵기, 이어지는 나머지는 굵게 (12/30) */
+function Mark({ text, q }) {
+  const k = q.trim();
+  const i = k ? text.toLowerCase().indexOf(k.toLowerCase()) : -1;
+  if (i < 0) return <b>{text}</b>;
+  return <>{i > 0 && <b>{text.slice(0, i)}</b>}{text.slice(i, i + k.length)}{i + k.length < text.length && <b>{text.slice(i + k.length)}</b>}</>;
+}
 
 export default function SuggestInput({ value, onChange, onPick, placeholder, enabled = true, className }) {
   const [items, setItems] = useState([]);
@@ -12,17 +20,18 @@ export default function SuggestInput({ value, onChange, onPick, placeholder, ena
   const [cur, setCur] = useState(-1);
   const seq = useRef(0);
   const box = useRef(null);
+  const word = value.replace(/[ㄱ-ㅎㅏ-ㅣ]+$/, "").trim();   // 한글을 치는 중간의 낱자(간ㄴ)는 떼고 찾음 — 목록이 깜빡이지 않게
   const close = () => { seq.current++; setOpen(false); setItems([]); setCur(-1); };
   useEffect(() => {
-    if (!enabled || !value.trim()) { setItems([]); return undefined; }
+    if (!enabled || !word) { setItems([]); return undefined; }
     const my = ++seq.current;
     const t = setTimeout(() => {
-      api(`/api/web/search/suggest?q=${encodeURIComponent(value.trim())}&limit=8`, { quiet: true })
+      api(`/api/web/search/suggest?q=${encodeURIComponent(word)}&limit=8`, { quiet: true })
         .then((r) => { if (my === seq.current) { setItems(r.items || []); setCur(-1); } })
         .catch(() => {});
     }, 150);
     return () => clearTimeout(t);
-  }, [value, enabled]);
+  }, [word, enabled]);
   useEffect(() => {                                     // 이 입력창이 든 검색 폼이 제출되면 닫기
     const f = box.current?.closest("form");
     f?.addEventListener("submit", close);
@@ -45,8 +54,8 @@ export default function SuggestInput({ value, onChange, onPick, placeholder, ena
         <ul className="sugg-list">
           {items.map((it, i) => (
             <li key={`${it.type}-${it.text}`} className={i === cur ? "on" : ""} onMouseDown={(e) => { e.preventDefault(); pick(it); }} onMouseEnter={() => setCur(i)}>
-              <span className={`st ${TYPE_TONE[it.type] || ""}`}>{it.type}</span>
-              <span className="tx">{it.text}{it.standard && <em> → {it.standard}</em>}</span>
+              <Icon n="search" />
+              <span className="tx"><Mark text={it.text} q={word} />{it.standard && <em> → {it.standard}</em>}</span>
             </li>))}
         </ul>
       )}
